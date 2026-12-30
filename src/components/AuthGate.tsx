@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
-import { Loader2 } from 'lucide-react';
+import { Check, Copy, Loader2 } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { AppLogo } from './AppLogo';
 import backdropImg from '../assets/images/progress_dark_backdrop_1798658321453.jpg';
 
@@ -9,20 +10,45 @@ interface AuthGateProps {
   pendingInviteCode?: string | null;
 }
 
+const AUTHORIZED_DOMAINS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+
 export function AuthGate({ pendingInviteCode }: AuthGateProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
+
+  const handleCopyHost = async () => {
+    if (!unauthorizedHost) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedHost);
+      setCopiedHost(true);
+      setTimeout(() => setCopiedHost(false), 1800);
+    } catch {
+      setCopiedHost(false);
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setUnauthorizedHost(null);
+    setCopiedHost(false);
     setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
       const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setUnauthorizedHost(host || null);
+        setError('This domain is not authorized for Google Sign-In yet.');
+      } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         setError('Sign-in popup was closed before completing.');
-      } else if (msg.includes('popup-blocked')) {
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
         setError('Popup was blocked by the browser. Allow popups for this site and try again.');
       } else {
         setError(msg);
@@ -91,9 +117,50 @@ export function AuthGate({ pendingInviteCode }: AuthGateProps) {
           </button>
 
           {error && (
-            <p className="text-xs text-[#EF4444]" role="alert">
-              {error}
-            </p>
+            <div
+              className="rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 px-3 py-2.5 text-left space-y-2"
+              role="alert"
+            >
+              <p className="text-xs text-[#FCA5A5] leading-relaxed">{error}</p>
+              {unauthorizedHost && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-[#0B0E11]/80 border border-[#262D38] px-2.5 py-1.5">
+                    <code className="text-[11px] font-mono text-[#E6EDF3] truncate">
+                      {unauthorizedHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyHost}
+                      className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-[#10B981] hover:text-[#39D353] cursor-pointer"
+                    >
+                      {copiedHost ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-[#8B949E] leading-relaxed">
+                    Add this domain in{' '}
+                    <a
+                      href={AUTHORIZED_DOMAINS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#10B981] hover:text-[#39D353] underline underline-offset-2"
+                    >
+                      Firebase Authentication settings
+                    </a>{' '}
+                    under <span className="text-[#E6EDF3]">Authorized domains</span>, then try again.
+                  </p>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </main>
