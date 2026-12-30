@@ -112,7 +112,7 @@ import { CalendarView } from './components/CalendarView';
 import { DataView } from './components/DataView';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ToastStack } from './components/ToastStack';
-import backdropImg from './assets/images/progress_dark_backdrop_1798658321453.jpg';
+import backdropImg from './assets/images/dark_aurora_backdrop_1798660216545.jpg';
 
 const PENDING_COMPETE_STORAGE_KEY = 'progress_tracker_pending_compete';
 const SHARE_TASKS_STORAGE_KEY = 'progress_tracker_share_tasks';
@@ -1956,9 +1956,9 @@ export default function App() {
           src={backdropImg}
           alt=""
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-55"
+          className="w-full h-full object-cover opacity-75"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0B0E11]/60 via-[#0B0E11]/80 to-[#0B0E11]/95" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0B0E11]/45 via-[#0B0E11]/70 to-[#0B0E11]/92" />
       </div>
 
       {/* Top Bar: Logo + Progress Tracker | Today / Calendar / Compete / Analytics / Data | AI Chat */}
@@ -1969,7 +1969,7 @@ export default function App() {
             onClick={() => handleSwitchView('today')}
             className="inline-flex items-center gap-2 sm:gap-2.5 min-w-0 font-display text-sm sm:text-base lg:text-lg font-semibold tracking-tight text-[#E6EDF3] whitespace-nowrap cursor-pointer"
           >
-            <AppLogo size={26} />
+            <AppLogo size={28} />
             <span className="truncate">Progress Tracker</span>
           </button>
 

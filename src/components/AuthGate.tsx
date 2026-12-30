@@ -4,7 +4,7 @@ import { Check, Copy, Loader2 } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { AppLogo } from './AppLogo';
-import backdropImg from '../assets/images/progress_dark_backdrop_1798658321453.jpg';
+import backdropImg from '../assets/images/dark_aurora_backdrop_1798660216545.jpg';
 
 interface AuthGateProps {
   pendingInviteCode?: string | null;
@@ -73,14 +73,14 @@ export function AuthGate({ pendingInviteCode }: AuthGateProps) {
           src={backdropImg}
           alt=""
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-85"
+          className="w-full h-full object-cover opacity-90"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0B0E11]/45 via-[#0B0E11]/60 to-[#0B0E11]/85" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#0B0E11]/35 via-[#0B0E11]/55 to-[#0B0E11]/85" />
       </div>
 
       <main className="relative z-10 w-full max-w-sm bg-[#13181F]/95 border border-[#262D38] rounded-xl p-6 sm:p-8 space-y-6 text-center shadow-2xl">
         <div className="flex flex-col items-center space-y-3">
-          <AppLogo size={52} />
+          <AppLogo size={56} />
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl font-semibold tracking-tight text-[#E6EDF3]">
               Progress Tracker
