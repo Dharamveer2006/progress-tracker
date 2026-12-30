@@ -134,7 +134,7 @@ export function DatePickerPopover({
       ref={popoverRef}
       role="dialog"
       aria-label="Pick a date"
-      className="absolute left-0 top-full mt-2 z-40 w-[290px] max-w-[calc(100vw-2rem)] bg-[#13181F] border border-[#343D4B] rounded-xl shadow-2xl p-3.5 space-y-3"
+      className="fixed left-4 right-4 sm:absolute sm:left-0 sm:right-auto top-auto mt-2 z-40 sm:w-[290px] max-w-[calc(100vw-2rem)] bg-[#13181F] border border-[#343D4B] rounded-xl shadow-2xl p-3.5 space-y-3"
     >
       {/* Month navigation */}
       <div className="flex items-center justify-between gap-2">

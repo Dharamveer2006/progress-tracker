@@ -92,7 +92,7 @@ export function DataView({
               <span className="text-[#E6EDF3]">{userEmail || 'your account'}</span>.
             </p>
           </div>
-          <div className="text-right text-xs font-mono tabular-nums text-[#6E7681]">
+          <div className="text-left sm:text-right text-xs font-mono tabular-nums text-[#6E7681]">
             <div>Last backup</div>
             <div className="text-[#E6EDF3] mt-0.5">{formatTimestampLabel(lastCloudBackupAt)}</div>
           </div>

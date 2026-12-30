@@ -245,7 +245,7 @@ export function CoachDrawer({
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Message AI Chat…"
             disabled={sending}
-            className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-sm text-[#E6EDF3] placeholder:text-[#6E7681] disabled:opacity-60"
+            className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-sm text-[#E6EDF3] placeholder:text-[#6E7681] disabled:opacity-60"
           />
           <button
             type="submit"

@@ -181,7 +181,7 @@ export function WeeklySummaryView({
             </span>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 sm:gap-3 items-end h-36 pt-2">
+          <div className="grid grid-cols-7 gap-1 sm:gap-3 items-end h-36 pt-2">
             {summary.days.map((day) => {
               const pct = Math.round(day.ratio * 100);
               const barHeight = day.isFuture
@@ -205,10 +205,10 @@ export function WeeklySummaryView({
                         ? 'Rest day'
                         : `${day.completed} of ${day.total} done (${pct}%)`
                   }`}
-                  className="h-full flex flex-col items-center justify-end gap-2 group cursor-pointer disabled:cursor-default focus-visible:outline-none"
+                  className="h-full flex flex-col items-center justify-end gap-1.5 sm:gap-2 group cursor-pointer disabled:cursor-default focus-visible:outline-none min-w-0"
                 >
-                  <span className="text-[10px] font-mono tabular-nums text-[#6E7681] group-hover:text-[#E6EDF3] transition-colors">
-                    {day.isFuture ? '—' : day.total === 0 ? 'Rest' : `${pct}%`}
+                  <span className="text-[9px] sm:text-[10px] font-mono tabular-nums text-[#6E7681] group-hover:text-[#E6EDF3] transition-colors truncate max-w-full">
+                    {day.isFuture ? '—' : day.total === 0 ? '—' : `${pct}%`}
                   </span>
                   <div className="w-full flex-1 flex items-end">
                     <div
@@ -234,7 +234,7 @@ export function WeeklySummaryView({
                   </div>
                   <div className="text-center leading-tight">
                     <span
-                      className={`block text-[11px] font-medium ${
+                      className={`block text-[10px] sm:text-[11px] font-medium ${
                         day.isToday ? 'text-[#10B981]' : 'text-[#8B949E]'
                       }`}
                     >
@@ -332,7 +332,7 @@ export function WeeklySummaryView({
             <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
                 <tr className="border-b border-[#262D38] text-[11px] font-medium text-[#8B949E]">
-                  <th className="py-2.5 px-5">Habit</th>
+                  <th className="py-2.5 px-4 sm:px-5 sticky left-0 bg-[#13181F] z-10">Habit</th>
                   {summary.days.map((d) => (
                     <th
                       key={d.dateKey}
@@ -353,11 +353,11 @@ export function WeeklySummaryView({
                   return (
                     <tr
                       key={row.task.id}
-                      className="hover:bg-[#1A212B]/45 transition-colors"
+                      className="group hover:bg-[#1A212B]/45 transition-colors"
                     >
-                      <td className="py-3 px-5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="font-medium text-[#E6EDF3] text-[13px] truncate max-w-[200px]">
+                      <td className="py-3 px-4 sm:px-5 sticky left-0 bg-[#13181F] group-hover:bg-[#181F29] z-10 transition-colors">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5 min-w-0">
+                          <span className="font-medium text-[#E6EDF3] text-[13px] truncate max-w-[140px] sm:max-w-[200px]">
                             {row.task.title}
                           </span>
                           <CategoryBadge

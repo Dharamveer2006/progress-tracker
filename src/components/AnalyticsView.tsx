@@ -154,7 +154,7 @@ export function AnalyticsView({
           </div>
 
           <div
-            className="grid gap-1 sm:gap-1.5 items-end h-32 pt-2"
+            className="grid gap-0.5 sm:gap-1.5 items-end h-32 pt-2"
             style={{ gridTemplateColumns: 'repeat(30, minmax(0, 1fr))' }}
             role="group"
             aria-label="Last 30 days completion bars"
@@ -233,7 +233,7 @@ export function AnalyticsView({
             <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
                 <tr className="border-b border-[#262D38] text-xs font-medium text-[#8B949E]">
-                  <th className="py-3 px-5">Task</th>
+                  <th className="py-3 px-4 sm:px-5 sticky left-0 bg-[#13181F] z-10">Task</th>
                   <th className="py-3 px-4">Schedule</th>
                   <th className="py-3 px-4 text-right">Streak</th>
                   <th className="py-3 px-4 text-right">Best</th>
@@ -247,9 +247,9 @@ export function AnalyticsView({
                   return (
                     <tr
                       key={task.id}
-                      className="hover:bg-[#1A212B]/60 transition-colors"
+                      className="group hover:bg-[#1A212B]/60 transition-colors"
                     >
-                      <td className="py-3.5 px-5">
+                      <td className="py-3.5 px-4 sm:px-5 sticky left-0 bg-[#13181F] group-hover:bg-[#181F29] z-10 transition-colors">
                         <div className="flex flex-col gap-1 items-start">
                           <span
                             className={`font-medium ${

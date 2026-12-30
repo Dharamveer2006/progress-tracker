@@ -207,7 +207,7 @@ export function TaskModal({
                 if (error) setError(null);
               }}
               placeholder="e.g., Read 20 pages of systems design"
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-sm text-[#E6EDF3] placeholder:text-[#6E7681]"
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-sm text-[#E6EDF3] placeholder:text-[#6E7681]"
             />
             <div className="flex items-center justify-between text-[11px] text-[#6E7681]">
               <span>{error ? <span className="text-[#EF4444]">{error}</span> : 'Short, action-oriented titles work best.'}</span>

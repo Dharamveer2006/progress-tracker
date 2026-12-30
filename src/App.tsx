@@ -1184,7 +1184,11 @@ export default function App() {
           error?: string;
         };
         if (!res.ok || !data.reply) {
-          throw new Error(data.error || 'Failed to get response from Gemini.');
+          const fallbackMsg =
+            res.status === 404
+              ? 'AI endpoint (/api/coach/chat) was not found. Redeploy on Vercel with the api/ folder and GEMINI_API_KEY set.'
+              : `Unable to get response from AI Assistant (HTTP ${res.status}).`;
+          throw new Error(data.error || fallbackMsg);
         }
       } catch (err) {
         setCoachMessages(coachMessages);
@@ -1963,10 +1967,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSwitchView('today')}
-            className="inline-flex items-center gap-2.5 font-display text-sm sm:text-base lg:text-lg font-semibold tracking-tight text-[#E6EDF3] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 sm:gap-2.5 min-w-0 font-display text-sm sm:text-base lg:text-lg font-semibold tracking-tight text-[#E6EDF3] whitespace-nowrap cursor-pointer"
           >
             <AppLogo size={26} />
-            <span>Progress Tracker</span>
+            <span className="truncate">Progress Tracker</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm" aria-label="Primary navigation">
@@ -2064,7 +2068,7 @@ export default function App() {
                     type="button"
                     onClick={() => setDatePickerOpen((prev) => !prev)}
                     aria-label={`Change date (currently ${formatDisplayDate(selectedDate, todayKey)})`}
-                    className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-[#E6EDF3] hover:text-white truncate transition-colors cursor-pointer text-left"
+                    className="font-display text-base sm:text-2xl font-semibold tracking-tight text-[#E6EDF3] hover:text-white truncate transition-colors cursor-pointer text-left min-w-0"
                   >
                     {formatDisplayDate(selectedDate, todayKey)}
                   </button>
@@ -2550,10 +2554,16 @@ export default function App() {
                   active ? 'text-[#10B981]' : 'text-[#8B949E]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap">
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {showInviteBadge && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#10B981] text-[#052E16] text-[9px] font-bold flex items-center justify-center leading-none">
+                      {pendingInvites.length}
+                    </span>
+                  )}
+                </span>
+                <span className="whitespace-nowrap truncate max-w-full px-0.5">
                   {label}
-                  {showInviteBadge ? ` (${pendingInvites.length})` : ''}
                 </span>
               </button>
             );

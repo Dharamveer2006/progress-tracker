@@ -46,10 +46,19 @@ export function AuthGate({ pendingInviteCode }: AuthGateProps) {
         const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setUnauthorizedHost(host || null);
         setError('This domain is not authorized for Google Sign-In yet.');
-      } else if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
         setError('Sign-in popup was closed before completing.');
       } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
         setError('Popup was blocked by the browser. Allow popups for this site and try again.');
+      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+        setError('Network error while connecting to Google Sign-In. Check your connection and try again.');
+      } else if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
+        setError('Google Sign-In is disabled in Firebase Authentication. Enable the Google provider in Firebase Console.');
       } else {
         setError(msg);
       }
@@ -58,7 +67,7 @@ export function AuthGate({ pendingInviteCode }: AuthGateProps) {
   };
 
   return (
-    <div className="relative min-h-[100dvh] bg-[#0B0E11] text-[#E6EDF3] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+    <div className="relative min-h-[100dvh] bg-[#0B0E11] text-[#E6EDF3] flex items-center justify-center px-4 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overflow-hidden">
       <div className="pointer-events-none fixed inset-0 z-0" aria-hidden="true">
         <img
           src={backdropImg}

@@ -694,7 +694,7 @@ export function CompeteView({
                 Paste a friend&apos;s code (e.g. K7M9PQ2X) to compete directly with their tasks &amp; progress.
               </p>
             </div>
-            <form onSubmit={(e) => void handleLookupByInput(e)} className="flex gap-2">
+            <form onSubmit={(e) => void handleLookupByInput(e)} className="flex flex-col sm:flex-row gap-2">
               <div className="relative flex-1 min-w-0">
                 <Link2 className="w-3.5 h-3.5 text-[#6E7681] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -706,13 +706,13 @@ export function CompeteView({
                   }}
                   placeholder="Enter code or paste link…"
                   aria-label="Paste competition code or link"
-                  className="w-full pl-9 pr-3 py-2.5 sm:py-2 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-xs font-mono text-[#E6EDF3] placeholder:text-[#6E7681] placeholder:font-sans"
+                  className="w-full pl-9 pr-3 py-2.5 sm:py-2 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-xs font-mono text-[#E6EDF3] placeholder:text-[#6E7681] placeholder:font-sans"
                 />
               </div>
               <button
                 type="submit"
                 disabled={lookupBusy || !joinInput.trim()}
-                className="px-3.5 py-2.5 sm:py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-45 cursor-pointer"
+                className="px-4 py-2.5 sm:py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-45 cursor-pointer w-full sm:w-auto"
               >
                 Join
               </button>
@@ -845,7 +845,7 @@ export function CompeteView({
                     <span className="text-[11px] uppercase tracking-wider text-[#6E7681] font-medium shrink-0">
                       Invite code
                     </span>
-                    <span className="font-mono tabular-nums text-base sm:text-lg font-bold tracking-[0.14em] text-[#E6EDF3] select-all">
+                    <span className="font-mono tabular-nums text-base sm:text-lg font-bold tracking-[0.12em] sm:tracking-[0.14em] text-[#E6EDF3] select-all break-all">
                       {selectedCompetition.id}
                     </span>
                   </div>
