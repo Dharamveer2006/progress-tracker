@@ -1,0 +1,501 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened global helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidDateKey(value) {
+      return value is string
+        && value.size() == 10
+        && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isInvitedEmail(data) {
+      return request.auth.token.email is string
+        && request.auth.token.email.size() > 0
+        && request.auth.token.email.lower() in data.invitedEmails;
+    }
+
+    // Parent existence Master Gate for user subcollections
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity blueprint validators
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() <= 254
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudBackup(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'schemaVersion',
+          'taskCount',
+          'tasks',
+          'completions',
+          'seeded',
+          'clientSavedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'schemaVersion',
+          'taskCount',
+          'tasks',
+          'completions',
+          'seeded',
+          'clientSavedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.schemaVersion is int
+        && data.schemaVersion == 1
+        && data.tasks is list
+        && data.tasks.size() <= 200
+        && (data.tasks.size() == 0 || data.tasks[0] is map)
+        && data.taskCount is int
+        && data.taskCount >= 0
+        && data.taskCount <= 200
+        && data.taskCount == data.tasks.size()
+        && data.completions is map
+        && data.completions.size() <= 730
+        && data.seeded is bool
+        && data.clientSavedAt is string
+        && data.clientSavedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachThread(data, userId) {
+      return data.keys().hasAll(['ownerId', 'messages', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'messages', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.messages is list
+        && data.messages.size() <= 80
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetition(data, competitionId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'goalDescription',
+          'creatorId',
+          'creatorName',
+          'startDate',
+          'endDate',
+          'status',
+          'participantIds',
+          'invitedEmails',
+          'allowLinkJoin',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'goalDescription',
+          'creatorId',
+          'creatorName',
+          'startDate',
+          'endDate',
+          'status',
+          'participantIds',
+          'invitedEmails',
+          'allowLinkJoin',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == competitionId
+        && isValidId(data.id)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.goalDescription is string
+        && data.goalDescription.size() <= 160
+        && data.creatorId is string
+        && isValidId(data.creatorId)
+        && data.creatorName is string
+        && data.creatorName.size() >= 1
+        && data.creatorName.size() <= 120
+        && isValidDateKey(data.startDate)
+        && data.endDate is string
+        && (data.endDate.size() == 0 || isValidDateKey(data.endDate))
+        && data.status is string
+        && data.status in ['active', 'ended']
+        && data.participantIds is list
+        && data.participantIds.size() >= 1
+        && data.participantIds.size() <= 25
+        && data.participantIds[0] is string
+        && data.invitedEmails is list
+        && data.invitedEmails.size() <= 25
+        && (data.invitedEmails.size() == 0 || data.invitedEmails[0] is string)
+        && data.allowLinkJoin is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitionParticipant(data, competitionId, participantId) {
+      return data.keys().hasAll([
+          'uid',
+          'competitionId',
+          'displayName',
+          'photoURL',
+          'currentStreak',
+          'bestStreak',
+          'completedToday',
+          'totalToday',
+          'rate30d',
+          'totalCompleted',
+          'lastDateKey',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'competitionId',
+          'displayName',
+          'photoURL',
+          'currentStreak',
+          'bestStreak',
+          'completedToday',
+          'totalToday',
+          'rate30d',
+          'totalCompleted',
+          'lastDateKey',
+          'shareTasks',
+          'tasks',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == participantId
+        && data.uid == request.auth.uid
+        && data.competitionId is string
+        && isValidId(data.competitionId)
+        && data.competitionId == competitionId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.currentStreak is int
+        && data.currentStreak >= 0
+        && data.currentStreak <= 5000
+        && data.bestStreak is int
+        && data.bestStreak >= 0
+        && data.bestStreak <= 5000
+        && data.completedToday is int
+        && data.completedToday >= 0
+        && data.completedToday <= 200
+        && data.totalToday is int
+        && data.totalToday >= 0
+        && data.totalToday <= 200
+        && data.rate30d is int
+        && data.rate30d >= 0
+        && data.rate30d <= 100
+        && data.totalCompleted is int
+        && data.totalCompleted >= 0
+        && data.totalCompleted <= 100000
+        && isValidDateKey(data.lastDateKey)
+        && (!('shareTasks' in data) || data.shareTasks is bool)
+        && (!('tasks' in data) || (data.tasks is list && data.tasks.size() <= 25 && (data.tasks.size() == 0 || data.tasks[0] is map)))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private user profiles (owner-only PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // User-scoped cloud backup snapshots
+      match /backups/{backupId} {
+        allow get: if isValidId(userId)
+          && isValidId(backupId)
+          && isVerifiedOwner(userId);
+
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(backupId)
+          && isVerifiedOwner(userId)
+          && isValidCloudBackup(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(backupId)
+          && isVerifiedOwner(userId)
+          && isValidCloudBackup(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'schemaVersion',
+            'taskCount',
+            'tasks',
+            'completions',
+            'seeded',
+            'clientSavedAt',
+            'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(backupId)
+          && isVerifiedOwner(userId);
+      }
+
+      // User-scoped Gemini habit coach conversation threads
+      match /coach/{threadId} {
+        allow get: if isValidId(userId)
+          && isValidId(threadId)
+          && isVerifiedOwner(userId);
+
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(threadId)
+          && isVerifiedOwner(userId)
+          && isValidCoachThread(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(threadId)
+          && isVerifiedOwner(userId)
+          && isValidCoachThread(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'updatedAt'])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(threadId)
+          && isVerifiedOwner(userId);
+      }
+    }
+
+    // Shared habit & streak competitions (join by Gmail invite or shareable link code)
+    match /competitions/{competitionId} {
+      allow get: if isValidId(competitionId)
+        && isVerifiedUser()
+        && (
+          request.auth.uid in existing().participantIds
+          || isInvitedEmail(existing())
+          || existing().allowLinkJoin == true
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          request.auth.uid in resource.data.participantIds
+          || isInvitedEmail(resource.data)
+        );
+
+      allow create: if isValidId(competitionId)
+        && isVerifiedUser()
+        && isValidCompetition(incoming(), competitionId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().participantIds.size() == 1
+        && incoming().participantIds[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(competitionId)
+        && isVerifiedUser()
+        && isValidCompetition(incoming(), competitionId)
+        && incoming().id == existing().id
+        && incoming().creatorId == existing().creatorId
+        && incoming().startDate == existing().startDate
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'active'
+        && (
+          // Action: Creator edits details, manages invites, or ends the competition
+          (
+            existing().creatorId == request.auth.uid
+            && request.auth.uid in incoming().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'goalDescription',
+              'endDate',
+              'status',
+              'invitedEmails',
+              'allowLinkJoin',
+              'participantIds',
+              'updatedAt'
+            ])
+          )
+          // Action: Invited Gmail or link-holder joins the active competition
+          || (
+            (existing().allowLinkJoin == true || isInvitedEmail(existing()))
+            && !(request.auth.uid in existing().participantIds)
+            && request.auth.uid in incoming().participantIds
+            && incoming().participantIds.size() == existing().participantIds.size() + 1
+            && incoming().participantIds.hasAll(existing().participantIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+          )
+          // Action: Non-creator participant leaves the active competition
+          || (
+            request.auth.uid != existing().creatorId
+            && request.auth.uid in existing().participantIds
+            && !(request.auth.uid in incoming().participantIds)
+            && incoming().participantIds.size() == existing().participantIds.size() - 1
+            && existing().participantIds.hasAll(incoming().participantIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(competitionId)
+        && isVerifiedUser()
+        && existing().creatorId == request.auth.uid;
+
+      // Live leaderboard participant snapshots (no email PII)
+      match /participants/{participantId} {
+        allow get: if isValidId(competitionId)
+          && isValidId(participantId)
+          && isVerifiedUser()
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/competitions/$(competitionId)).data.participantIds
+            || isInvitedEmail(get(/databases/$(database)/documents/competitions/$(competitionId)).data)
+            || get(/databases/$(database)/documents/competitions/$(competitionId)).data.allowLinkJoin == true
+          );
+
+        allow list: if isVerifiedUser()
+          && request.auth.uid in get(/databases/$(database)/documents/competitions/$(competitionId)).data.participantIds;
+
+        allow create: if isValidId(competitionId)
+          && isValidId(participantId)
+          && isVerifiedUser()
+          && request.auth.uid == participantId
+          && isValidCompetitionParticipant(incoming(), competitionId, participantId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/competitions/$(competitionId))
+          && request.auth.uid in getAfter(/databases/$(database)/documents/competitions/$(competitionId)).data.participantIds
+          && getAfter(/databases/$(database)/documents/competitions/$(competitionId)).data.status == 'active';
+
+        allow update: if isValidId(competitionId)
+          && isValidId(participantId)
+          && isVerifiedUser()
+          && request.auth.uid == participantId
+          && isValidCompetitionParticipant(incoming(), competitionId, participantId)
+          && incoming().uid == existing().uid
+          && incoming().competitionId == existing().competitionId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'currentStreak',
+            'bestStreak',
+            'completedToday',
+            'totalToday',
+            'rate30d',
+            'totalCompleted',
+            'lastDateKey',
+            'shareTasks',
+            'tasks',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/competitions/$(competitionId))
+          && request.auth.uid in get(/databases/$(database)/documents/competitions/$(competitionId)).data.participantIds
+          && get(/databases/$(database)/documents/competitions/$(competitionId)).data.status == 'active';
+
+        allow delete: if isValidId(competitionId)
+          && isValidId(participantId)
+          && isVerifiedUser()
+          && (
+            request.auth.uid == participantId
+            || request.auth.uid == get(/databases/$(database)/documents/competitions/$(competitionId)).data.creatorId
+          );
+      }
+    }
+  }
+}

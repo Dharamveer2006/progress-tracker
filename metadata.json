@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "A graphite-dark daily task and streak tracker with frequency-aware streaks, a 16-week emerald consistency heatmap, Google Sign-In with Firestore cloud backup, and a Gemini AI habit coach.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

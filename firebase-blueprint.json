@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile document for a signed-in Progress Tracker user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private email address (owner-only access).",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "CloudBackup": {
+      "title": "CloudBackup",
+      "description": "Versioned snapshot of a user's tasks and daily completion map backed up from localStorage.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the backup owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Snapshot schema version integer (currently 1)."
+        },
+        "taskCount": {
+          "type": "integer",
+          "description": "Total number of tasks stored in this backup snapshot (0 to 200)."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Bounded array of recurring task definitions (maximum 200 tasks)."
+        },
+        "completions": {
+          "type": "object",
+          "description": "Map of local YYYY-MM-DD date keys to task completion maps (maximum 730 days)."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether initial demo data has already been seeded for this user."
+        },
+        "clientSavedAt": {
+          "type": "string",
+          "description": "ISO timestamp reported by the client when backup was triggered.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when backup document was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when backup document was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "schemaVersion",
+        "taskCount",
+        "tasks",
+        "completions",
+        "seeded",
+        "clientSavedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoachThread": {
+      "title": "CoachThread",
+      "description": "Persisted multi-turn Gemini habit coach conversation history for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the thread owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded array of chat messages (maximum 80 messages)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when thread was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when thread was last updated."
+        }
+      },
+      "required": ["ownerId", "messages", "createdAt", "updatedAt"]
+    },
+    "Competition": {
+      "title": "Competition",
+      "description": "A shared habit/streak competition invitable by Gmail address and shareable link code.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Short alphanumeric competition invite code / document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Competition display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "goalDescription": {
+          "type": "string",
+          "description": "Optional short description of the challenge rules or goal.",
+          "maxLength": 160
+        },
+        "creatorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the competition creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "description": "Display name of the competition creator.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Local YYYY-MM-DD start date.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "endDate": {
+          "type": "string",
+          "description": "Optional local YYYY-MM-DD end date (empty string for ongoing).",
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "ended"],
+          "description": "Lifecycle status of the competition."
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Bounded list of joined participant UIDs (max 25)."
+        },
+        "invitedEmails": {
+          "type": "array",
+          "description": "Bounded list of lowercased Gmail/email addresses invited (max 25)."
+        },
+        "allowLinkJoin": {
+          "type": "boolean",
+          "description": "Whether anyone signed in with the shareable invite link may join."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when competition was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when competition was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "goalDescription",
+        "creatorId",
+        "creatorName",
+        "startDate",
+        "endDate",
+        "status",
+        "participantIds",
+        "invitedEmails",
+        "allowLinkJoin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompetitionParticipant": {
+      "title": "CompetitionParticipant",
+      "description": "Public-to-room leaderboard snapshot for one participant inside a competition (no email PII stored).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the participant.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "competitionId": {
+          "type": "string",
+          "description": "Parent competition document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Participant display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "currentStreak": {
+          "type": "integer",
+          "description": "Current perfect-day streak count (0..5000)."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Best streak count (0..5000)."
+        },
+        "completedToday": {
+          "type": "integer",
+          "description": "Tasks completed today (0..200)."
+        },
+        "totalToday": {
+          "type": "integer",
+          "description": "Tasks scheduled today (0..200)."
+        },
+        "rate30d": {
+          "type": "integer",
+          "description": "30-day completion rate percentage integer (0..100)."
+        },
+        "totalCompleted": {
+          "type": "integer",
+          "description": "Total logged task completions (0..100000)."
+        },
+        "lastDateKey": {
+          "type": "string",
+          "description": "Local YYYY-MM-DD date of last synced stats.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "shareTasks": {
+          "type": "boolean",
+          "description": "Optional flag controlling whether participant shares active task titles and progress inside the room."
+        },
+        "tasks": {
+          "type": "array",
+          "description": "Optional bounded array (max 25) of compact task progress summaries ({ id, title, category, doneToday, streak, rate30d }). No private notes or emails."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when participant joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest stat sync."
+        }
+      },
+      "required": [
+        "uid",
+        "competitionId",
+        "displayName",
+        "photoURL",
+        "currentStreak",
+        "bestStreak",
+        "completedToday",
+        "totalToday",
+        "rate30d",
+        "totalCompleted",
+        "lastDateKey",
+        "joinedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/CloudBackup" },
+      "description": "User-scoped cloud backup snapshots (app writes to backupId 'latest')."
+    },
+    "/users/{userId}/coach/{threadId}": {
+      "schema": { "$ref": "#/entities/CoachThread" },
+      "description": "User-scoped Gemini habit coach thread history (app writes to threadId 'default')."
+    },
+    "/competitions/{competitionId}": {
+      "schema": { "$ref": "#/entities/Competition" },
+      "description": "Shared competitions created by users and joined via Gmail invite or shareable link code."
+    },
+    "/competitions/{competitionId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/CompetitionParticipant" },
+      "description": "Live leaderboard stats per participant within a competition (no email PII stored)."
+    }
+  }
+}
