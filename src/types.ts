@@ -97,6 +97,7 @@ export interface OverallAnalytics {
 
 export type CoachActionType =
   | 'add_task'
+  | 'generate_tasks'
   | 'update_task'
   | 'delete_task'
   | 'pause_task'
@@ -158,6 +159,11 @@ export interface CoachAction {
   email?: string;
   codeOrLink?: string;
   allowLinkJoin?: boolean;
+  startDate?: string;
+  count?: number;
+  dates?: string[];
+  titles?: string[];
+  markCompleted?: boolean;
 }
 
 export interface CoachActionResult {

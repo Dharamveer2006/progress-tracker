@@ -55,6 +55,7 @@ import {
   MAX_COACH_MESSAGES,
   MAX_NOTES_LEN,
   MAX_TARGET_LEN,
+  MAX_TASKS,
   MAX_TITLE_LEN,
 } from './types';
 import {
@@ -65,10 +66,13 @@ import {
   normalizeCategoryName,
 } from './lib/categories';
 import {
+  diffDays,
   formatDisplayDate,
+  formatLocalDateKey,
   getDayOfWeek,
   getTodayKey,
   isValidDateKey,
+  listDateRange,
   shiftDateKey,
 } from './lib/date';
 import {
@@ -1604,6 +1608,14 @@ export default function App() {
         try {
           switch (action.type) {
             case 'add_task': {
+              if (workingSnapshot.tasks.length >= MAX_TASKS) {
+                actionResults.push({
+                  type: action.type,
+                  label: `Task limit (${MAX_TASKS}) reached`,
+                  status: 'error',
+                });
+                break;
+              }
               const title = (action.title || action.taskTitle || '').trim().slice(0, MAX_TITLE_LEN);
               if (!title) {
                 actionResults.push({ type: action.type, label: 'Skipped task (missing title)', status: 'error' });
@@ -1666,6 +1678,171 @@ export default function App() {
                 label: `Added "${title}"`,
                 status: 'done',
                 detail: `${tag.name} · ${formatFrequencyLabel(newTask)}`,
+              });
+              break;
+            }
+            case 'generate_tasks': {
+              const remainingSlots = Math.max(0, MAX_TASKS - workingSnapshot.tasks.length);
+              if (remainingSlots === 0) {
+                actionResults.push({
+                  type: action.type,
+                  label: `Task limit (${MAX_TASKS}) reached`,
+                  status: 'error',
+                  detail: 'Delete or export older tasks to free up room',
+                });
+                break;
+              }
+
+              const explicitDates = Array.isArray(action.dates)
+                ? action.dates.filter((d) => isValidDateKey(d))
+                : [];
+
+              let candidateDates: string[] = explicitDates;
+              if (candidateDates.length === 0) {
+                let rangeStart =
+                  action.startDate && isValidDateKey(action.startDate)
+                    ? action.startDate
+                    : action.endDate && isValidDateKey(action.endDate)
+                      ? shiftDateKey(action.endDate, -29)
+                      : selectedDate;
+                let rangeEnd =
+                  action.endDate && isValidDateKey(action.endDate)
+                    ? action.endDate
+                    : rangeStart.endsWith('-01')
+                      ? (() => {
+                          const [yr, mo] = rangeStart.split('-').map(Number);
+                          return formatLocalDateKey(new Date(yr, mo, 0));
+                        })()
+                      : shiftDateKey(rangeStart, 29);
+                if (rangeStart > rangeEnd) {
+                  [rangeStart, rangeEnd] = [rangeEnd, rangeStart];
+                }
+                const daySpan = Math.min(365, Math.max(0, diffDays(rangeStart, rangeEnd)));
+                const safeEnd = shiftDateKey(rangeStart, daySpan);
+                candidateDates = listDateRange(rangeStart, safeEnd);
+              }
+
+              if (candidateDates.length === 0) {
+                actionResults.push({
+                  type: action.type,
+                  label: 'No valid dates provided for task generation',
+                  status: 'error',
+                });
+                break;
+              }
+
+              const rawCount =
+                typeof action.count === 'number' && Number.isFinite(action.count)
+                  ? Math.max(1, Math.min(100, Math.round(action.count)))
+                  : explicitDates.length > 0
+                    ? explicitDates.length
+                    : candidateDates.length;
+              const targetCount = Math.min(rawCount, remainingSlots, 100);
+
+              const shuffledPool = [...candidateDates];
+              for (let i = shuffledPool.length - 1; i > 0; i -= 1) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffledPool[i], shuffledPool[j]] = [shuffledPool[j], shuffledPool[i]];
+              }
+
+              const chosenDates: string[] =
+                explicitDates.length > 0 && !action.count
+                  ? explicitDates.slice(0, targetCount)
+                  : shuffledPool.slice(0, Math.min(targetCount, shuffledPool.length));
+
+              while (chosenDates.length < targetCount) {
+                const randomPick =
+                  candidateDates[Math.floor(Math.random() * candidateDates.length)];
+                chosenDates.push(randomPick);
+              }
+              chosenDates.sort();
+
+              const defaultTitles = [
+                'Focused practice block',
+                'Review key notes',
+                'Skill drill session',
+                'Read 20 pages',
+                'Core mobility workout',
+                'Plan next milestone',
+                'Deep work sprint',
+                'Practice coding challenge',
+                'Evening reflection check-in',
+                'Clear priority backlog',
+              ];
+              const providedTitles = Array.isArray(action.titles)
+                ? action.titles
+                    .map((t) => t.trim().slice(0, MAX_TITLE_LEN))
+                    .filter(Boolean)
+                : [];
+              const fallbackSingle = (action.title || action.taskTitle || '')
+                .trim()
+                .slice(0, MAX_TITLE_LEN);
+              const titlePool =
+                providedTitles.length > 0
+                  ? providedTitles
+                  : fallbackSingle
+                    ? [fallbackSingle]
+                    : defaultTitles;
+              const shuffledTitles = [...titlePool];
+              for (let i = shuffledTitles.length - 1; i > 0; i -= 1) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffledTitles[i], shuffledTitles[j]] = [shuffledTitles[j], shuffledTitles[i]];
+              }
+
+              const rawCat = (action.category || action.categoryName || '').trim();
+              const shouldMixCategories =
+                !rawCat || /^(mix|mixed|random|various|all)$/i.test(rawCat);
+              const fixedTag = shouldMixCategories
+                ? null
+                : ensureCategory(rawCat, action.color);
+              const availableTags =
+                (workingSnapshot.categories && workingSnapshot.categories.length > 0
+                  ? workingSnapshot.categories
+                  : DEFAULT_CATEGORIES);
+
+              const createdTasks: Task[] = chosenDates.map((dateKey, idx) => {
+                const tag = fixedTag || availableTags[idx % availableTags.length];
+                const title = shuffledTitles[idx % shuffledTitles.length];
+                return {
+                  id: makeId('task'),
+                  title,
+                  category: tag.name,
+                  categoryColor: tag.color,
+                  frequency: 'once',
+                  customDays: [],
+                  scheduledDate: dateKey,
+                  target: action.target?.slice(0, MAX_TARGET_LEN) || undefined,
+                  notes: action.notes?.slice(0, MAX_NOTES_LEN) || undefined,
+                  archived: false,
+                  sortOrder: workingSnapshot.tasks.length + idx,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+              });
+
+              workingSnapshot = {
+                ...workingSnapshot,
+                tasks: [...workingSnapshot.tasks, ...createdTasks],
+              };
+              snapshotDirty = true;
+
+              if (action.markCompleted) {
+                for (const created of createdTasks) {
+                  if (created.scheduledDate && created.scheduledDate <= todayKey) {
+                    setCompletionOnWorking(created.scheduledDate, created.id, true);
+                  }
+                }
+              }
+
+              const firstDate = chosenDates[0];
+              const lastDate = chosenDates[chosenDates.length - 1];
+              const cappedNote =
+                targetCount < rawCount ? ` (capped at ${MAX_TASKS} task limit)` : '';
+              actionResults.push({
+                type: action.type,
+                label: `Added ${createdTasks.length} ${createdTasks.length === 1 ? 'task' : 'tasks'}${cappedNote}`,
+                status: 'done',
+                detail: firstDate === lastDate ? firstDate : `${firstDate} to ${lastDate}`,
               });
               break;
             }

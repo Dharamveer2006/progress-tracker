@@ -80,6 +80,7 @@ export interface ApiResult {
 
 const VALID_ACTION_TYPES = new Set([
   'add_task',
+  'generate_tasks',
   'update_task',
   'delete_task',
   'pause_task',
@@ -123,7 +124,7 @@ const COACH_CHAT_RESPONSE_SCHEMA = {
     actions: {
       type: 'array',
       description:
-        'Ordered list of concrete website actions to execute immediately in a single turn to fulfill the entire user request (max 25). Return an empty array for pure questions/advice.',
+        'Ordered list of concrete website actions to execute immediately in a single turn to fulfill the entire user request (max 60). Return an empty array for pure questions/advice.',
       items: {
         type: 'object',
         properties: {
@@ -234,7 +235,35 @@ const COACH_CHAT_RESPONSE_SCHEMA = {
           },
           endDate: {
             type: 'string',
-            description: 'Optional YYYY-MM-DD end date for create_competition.',
+            description:
+              'YYYY-MM-DD end date for create_competition or generate_tasks (REQUIRED for generate_tasks, e.g. "2025-12-31"; supports past, current, or future dates).',
+          },
+          startDate: {
+            type: 'string',
+            description:
+              'YYYY-MM-DD start date of the range for generate_tasks (REQUIRED for generate_tasks, e.g. "2025-12-01"; supports past, current, or future dates).',
+          },
+          count: {
+            type: 'integer',
+            description:
+              'Total number of tasks to generate for generate_tasks (REQUIRED for generate_tasks, integer 1 to 100, e.g. 30).',
+          },
+          dates: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Optional explicit YYYY-MM-DD dates for generate_tasks when exact dates are specified.',
+          },
+          titles: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Diverse list of realistic task titles for generate_tasks to distribute across the generated tasks.',
+          },
+          markCompleted: {
+            type: 'boolean',
+            description:
+              'For generate_tasks only: set true ONLY if the user explicitly asked to mark the generated tasks completed.',
           },
           email: {
             type: 'string',
@@ -418,7 +447,7 @@ function extractJsonObject(raw: string): { reply: string; actions: Record<string
               const t = (a as Record<string, unknown>).type;
               return typeof t === 'string' && VALID_ACTION_TYPES.has(t);
             })
-            .slice(0, 25)
+            .slice(0, 60)
         : [];
       return { reply: reply || unfenced, actions };
     }
@@ -514,9 +543,36 @@ function normalizeAction(raw: Record<string, unknown>): Record<string, unknown> 
   copyStr('competitionId', 128);
   copyStr('competitionTitle', 80);
   copyStr('goalDescription', 160);
+  if (typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim())) {
+    out.startDate = raw.startDate.trim();
+  }
   if (typeof raw.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.endDate.trim())) {
     out.endDate = raw.endDate.trim();
   }
+  const parsedCount =
+    typeof raw.count === 'number'
+      ? raw.count
+      : typeof raw.count === 'string' && raw.count.trim() !== ''
+        ? Number(raw.count)
+        : NaN;
+  if (Number.isFinite(parsedCount)) {
+    out.count = Math.max(1, Math.min(100, Math.round(parsedCount)));
+  }
+  if (Array.isArray(raw.dates)) {
+    const validDates = raw.dates
+      .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()))
+      .map((d) => d.trim())
+      .slice(0, 100);
+    if (validDates.length > 0) out.dates = validDates;
+  }
+  if (Array.isArray(raw.titles)) {
+    const cleanTitles = raw.titles
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      .map((t) => t.trim().slice(0, 80))
+      .slice(0, 40);
+    if (cleanTitles.length > 0) out.titles = cleanTitles;
+  }
+  copyBool('markCompleted');
   copyStr('email', 254);
   copyStr('codeOrLink', 400);
   copyBool('allowLinkJoin');
@@ -707,17 +763,18 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
         system_instruction: [
           'You are Stride — the fast, conversational, full-permission AI command assistant built into Progress Tracker (a daily task, calendar, streak, backup, and friend-competition web app).',
           'Answer ANY general question (coding, math, study, writing, image analysis, productivity, health, everyday questions) thoroughly, fast, and clearly in clean Markdown.',
-          'You can execute ALL website tasks in a SINGLE prompt by emitting an ordered list of up to 25 actions inside `actions`: adding/editing/deleting/pausing/resuming tasks, bulk pausing/resuming tasks (`pause_all_tasks`/`resume_all_tasks`, optional `category`), completing/unchecking tasks, `complete_all_today` / `uncheck_all_today`, creating/renaming/recoloring/deleting category tags, navigating tabs or dates, setting or clearing filters (`set_filters`/`clear_filters`), creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, clearing chat, or closing the Stride drawer (`close_assistant`).',
+          'You can execute ALL website tasks in a SINGLE prompt by emitting an ordered list of up to 60 actions inside `actions`: adding/editing/deleting/pausing/resuming tasks, bulk random/scheduled multi-day task creation (`generate_tasks`), bulk pausing/resuming tasks (`pause_all_tasks`/`resume_all_tasks`, optional `category`), completing/unchecking tasks, `complete_all_today` / `uncheck_all_today`, creating/renaming/recoloring/deleting category tags, navigating tabs or dates, setting or clearing filters (`set_filters`/`clear_filters`), creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, clearing chat, or closing the Stride drawer (`close_assistant`).',
           'Rules:',
           '1. For pure questions, explanations, coding, brainstorming, image analysis, or advice, return `actions: []` and give a rich, crisp Markdown answer (bold, bullets, numbered steps, fenced code blocks where helpful).',
-          '2. When the user requests multiple changes in one prompt (even 5–20 steps), execute EVERY single requested action in order in one turn — do not stop early or ask them to repeat steps one by one.',
+          '2. When the user requests multiple changes in one prompt — even bulk or multi-day requests across an entire month, year, or random dates — ALWAYS execute the request in one turn. Never refuse creating or scheduling tasks in past months/years (such as December 2025 or any historical period), present dates, or future dates; ALL valid calendar dates are supported.',
           '3. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
-          '4. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one. For a task on a specific random calendar day (past, today, or future), set `frequency: "once"` and `scheduledDate: "YYYY-MM-DD"`. If they ask to add a task AND mark it done now, set `completeOnDate: true`.',
-          '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation dialog before running it. Mention that briefly in `reply`.',
-          '6. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
+          '4. When adding a single task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one. For a single task on a specific calendar day (past, today, or future), set `frequency: "once"` and `scheduledDate: "YYYY-MM-DD"`. If they ask to add a task AND mark it done now, set `completeOnDate: true`.',
+          '5. For bulk, random, or multi-day task generation requests (e.g. "add tasks randomly for 30 days for December 2025", "create 15 random tasks next month", "schedule 10 study sessions across Jan 2026"), emit ONE `generate_tasks` action containing `startDate`, `endDate`, `count`, `category` (a specific tag name or `"mix"`), `titles` (10–20 varied realistic task names), and `markCompleted` (`true` ONLY if requested). Example: `{"type":"generate_tasks","startDate":"2025-12-01","endDate":"2025-12-31","count":30,"category":"mix","titles":["Review lecture notes","Practice algorithms","30m deep work"],"markCompleted":false}`.',
+          '6. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation dialog before running it. Mention that briefly in `reply`.',
+          '7. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
         ].join('\n'),
         input: interactionInput,
-        generation_config: { thinking_level: 'minimal' },
+        generation_config: { thinking_level: 'low' },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -737,9 +794,47 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
     }
 
     const { reply, actions } = extractJsonObject(rawText);
+    const normalizedActions = actions.map((raw) => {
+      const normalized = normalizeAction(raw);
+      if (normalized.type !== 'generate_tasks') return normalized;
+
+      const userCategories = payload.context?.categories || [];
+      if (typeof normalized.startDate === 'string' && !normalized.endDate) {
+        if (normalized.startDate.endsWith('-01')) {
+          const [yr, mo] = normalized.startDate.split('-').map(Number);
+          const lastDay = new Date(yr, mo, 0).getDate();
+          normalized.endDate = `${String(yr).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        }
+      }
+      if (normalized.count === undefined) {
+        const countMatch =
+          latestUserText.match(/\b(\d{1,3})\s*(?:dyas|days?|tasks?|items?|sessions?|habits?)\b/i) ||
+          reply.match(/\b(\d{1,3})\s*(?:[a-z]+\s+){0,2}(?:tasks?|days?|sessions?|items?)\b/i);
+        if (countMatch) {
+          const n = Number(countMatch[1]);
+          if (Number.isFinite(n) && n >= 1) {
+            normalized.count = Math.max(1, Math.min(100, Math.round(n)));
+          }
+        } else if (Array.isArray(normalized.titles) && normalized.titles.length > 1) {
+          normalized.count = normalized.titles.length;
+        }
+      }
+      if (!normalized.category && !normalized.categoryName && userCategories.length > 0) {
+        const lowerPrompt = latestUserText.toLowerCase();
+        const matchedCat = userCategories.find((c) => {
+          const escaped = c.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return escaped ? new RegExp(`\\b${escaped}\\b`, 'i').test(lowerPrompt) : false;
+        });
+        if (matchedCat) {
+          normalized.category = matchedCat.name;
+        }
+      }
+      return normalized;
+    });
+
     return {
       status: 200,
-      json: { reply, actions: actions.map(normalizeAction), sources: [], usedWebSearch: false },
+      json: { reply, actions: normalizedActions, sources: [], usedWebSearch: false },
     };
   } catch (err) {
     const { status, message, code } = formatErrorResponse(err, { isWebSearch: useWebSearch });
