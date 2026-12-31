@@ -398,7 +398,7 @@ export function CoachDrawer({
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between px-5 h-14 border-b border-[#262D38] shrink-0">
+        <div className="flex items-center justify-between px-3.5 sm:px-5 h-14 border-b border-[#262D38] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
             <div className="flex items-baseline gap-2 min-w-0">
@@ -559,7 +559,7 @@ export function CoachDrawer({
                           ) : (
                             <AlertCircle className="w-3 h-3 shrink-0" />
                           )}
-                          <span className="truncate max-w-[260px]">{act.label}</span>
+                          <span className="truncate max-w-full">{act.label}</span>
                         </div>
                       ))}
                     </div>
@@ -574,7 +574,7 @@ export function CoachDrawer({
                             href={src.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#13181F] border border-[#262D38] hover:border-[#10B981]/50 text-[11px] text-[#8B949E] hover:text-[#E6EDF3] transition-colors max-w-[260px]"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#13181F] border border-[#262D38] hover:border-[#10B981]/50 text-[11px] text-[#8B949E] hover:text-[#E6EDF3] transition-colors max-w-full"
                           >
                             <Globe className="w-3 h-3 shrink-0 text-[#10B981]" />
                             <span className="truncate">{src.title}</span>

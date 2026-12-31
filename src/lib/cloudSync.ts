@@ -30,6 +30,9 @@ function stripTaskUndefined(task: Task): Record<string, unknown> {
   if (task.categoryColor) {
     cleaned.categoryColor = task.categoryColor;
   }
+  if (task.scheduledDate) {
+    cleaned.scheduledDate = task.scheduledDate;
+  }
   if (task.target !== undefined && task.target !== '') {
     cleaned.target = task.target;
   }

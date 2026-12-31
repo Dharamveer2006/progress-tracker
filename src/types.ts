@@ -17,7 +17,7 @@ export interface CategoryTag {
 
 export type TaskCategory = string;
 
-export type TaskFrequency = 'daily' | 'weekdays' | 'custom';
+export type TaskFrequency = 'daily' | 'weekdays' | 'custom' | 'once';
 
 export interface Task {
   id: string;
@@ -28,6 +28,8 @@ export interface Task {
   frequency: TaskFrequency;
   /** 0 = Sunday, 1 = Monday, ..., 6 = Saturday. Used when frequency === 'custom'. */
   customDays: number[];
+  /** YYYY-MM-DD local calendar date key. Used when frequency === 'once'. */
+  scheduledDate?: string;
   target?: string;
   notes?: string;
   archived: boolean;
@@ -134,6 +136,7 @@ export interface CoachAction {
   category?: string;
   frequency?: TaskFrequency;
   customDays?: number[];
+  scheduledDate?: string;
   target?: string;
   notes?: string;
   date?: string;

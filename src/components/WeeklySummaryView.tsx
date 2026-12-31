@@ -329,7 +329,7 @@ export function WeeklySummaryView({
           </div>
         ) : (
           <div className="overflow-x-auto scrollbar-thin">
-            <table className="w-full text-left border-collapse min-w-[600px]">
+            <table className="w-full text-left border-collapse min-w-[480px] sm:min-w-[600px]">
               <thead>
                 <tr className="border-b border-[#262D38] text-[11px] font-medium text-[#8B949E]">
                   <th className="py-2.5 px-4 sm:px-5 sticky left-0 bg-[#13181F] z-10">Habit</th>

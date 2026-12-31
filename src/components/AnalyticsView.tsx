@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { CategoryTag, CompletionMap, OverallAnalytics, Task } from '../types';
 import { formatDisplayDate, listDateRange, shiftDateKey } from '../lib/date';
 import { formatFrequencyLabel, getDayCompletionSummary } from '../lib/streaks';
+import { AnalyticsCharts } from './AnalyticsCharts';
 import { CategoryBadge } from './CategoryBadge';
 import { StreakCard } from './StreakCard';
 import { WeeklySummaryView } from './WeeklySummaryView';
@@ -27,7 +28,7 @@ export function AnalyticsView({
   onJumpToDate,
   onToggleCompletion,
 }: AnalyticsViewProps) {
-  const [tab, setTab] = useState<'weekly' | 'overview'>('weekly');
+  const [tab, setTab] = useState<'charts' | 'weekly' | 'overview'>('charts');
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
 
   const orderedTasks = useMemo(
@@ -63,26 +64,33 @@ export function AnalyticsView({
 
   return (
     <div className="space-y-6">
-      {/* Sub-view Switcher: Weekly summary | Overview */}
+      {/* Sub-view Switcher: Charts | Weekly | Overview */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="space-y-0.5">
           <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-[#E6EDF3]">
-            {tab === 'weekly' ? 'Weekly summary' : 'Analytics overview'}
+            {tab === 'charts'
+              ? 'Analytics & skill charts'
+              : tab === 'weekly'
+                ? 'Weekly summary'
+                : 'Analytics overview'}
           </h1>
           <p className="text-xs sm:text-sm text-[#8B949E]">
-            {tab === 'weekly'
-              ? 'Completion rates, category balance, and daily habit consistency at a glance.'
-              : '30-day momentum, 16-week activity heatmap, and all-time task streaks.'}
+            {tab === 'charts'
+              ? 'Interactive progress graphs, skill radar, effort distribution, and streak comparisons.'
+              : tab === 'weekly'
+                ? 'Completion rates, category balance, and daily habit consistency at a glance.'
+                : '30-day momentum, 16-week activity heatmap, and all-time task streaks.'}
           </p>
         </div>
 
         <div
-          className="grid grid-cols-2 sm:inline-flex items-center p-1 rounded-lg bg-[#13181F] border border-[#262D38] w-full sm:w-auto shrink-0"
+          className="grid grid-cols-3 sm:inline-flex items-center p-1 rounded-lg bg-[#13181F] border border-[#262D38] w-full sm:w-auto shrink-0"
           role="tablist"
           aria-label="Analytics view mode"
         >
           {(
             [
+              { id: 'charts', label: 'Charts' },
               { id: 'weekly', label: 'Weekly' },
               { id: 'overview', label: 'Overview' },
             ] as const
@@ -105,7 +113,16 @@ export function AnalyticsView({
         </div>
       </div>
 
-      {tab === 'weekly' ? (
+      {tab === 'charts' ? (
+        <AnalyticsCharts
+          tasks={tasks}
+          categories={categories}
+          completions={completions}
+          analytics={analytics}
+          todayKey={todayKey}
+          onJumpToDate={onJumpToDate}
+        />
+      ) : tab === 'weekly' ? (
         <WeeklySummaryView
           tasks={tasks}
           categories={categories}
@@ -230,7 +247,7 @@ export function AnalyticsView({
           </div>
         ) : (
           <div className="overflow-x-auto scrollbar-thin">
-            <table className="w-full text-left border-collapse min-w-[600px]">
+            <table className="w-full text-left border-collapse min-w-[480px] sm:min-w-[600px]">
               <thead>
                 <tr className="border-b border-[#262D38] text-xs font-medium text-[#8B949E]">
                   <th className="py-3 px-4 sm:px-5 sticky left-0 bg-[#13181F] z-10">Task</th>

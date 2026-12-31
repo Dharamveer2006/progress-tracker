@@ -1,20 +1,34 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  CalendarRange,
   Cloud,
   CloudDownload,
   CloudUpload,
-  Download,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
   History,
   Loader2,
   RotateCcw,
+  Table2,
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { AppSnapshot, BackupSummary, BackupTrigger } from '../types';
-import { formatTimestampLabel } from '../lib/date';
+import type { AppSnapshot, BackupSummary, BackupTrigger, CategoryTag } from '../types';
+import { formatTimestampLabel, shiftDateKey } from '../lib/date';
+import {
+  buildExportDataset,
+  exportDatasetAsCsv,
+  exportDatasetAsExcel,
+  exportDatasetAsJson,
+  exportDatasetAsPdf,
+  getDefaultExportBounds,
+} from '../lib/exportUtils';
 
 interface DataViewProps {
   snapshot: AppSnapshot;
+  categories: CategoryTag[];
+  todayKey: string;
   userEmail: string | null;
   lastCloudBackupAt?: string;
   cloudBusy: 'backup' | 'restore' | 'delete-all' | null;
@@ -24,10 +38,11 @@ interface DataViewProps {
   onCloudRestoreLatest: () => void;
   onRequestRollback: (backup: BackupSummary) => void;
   onRequestDeleteBackup: (backup: BackupSummary) => void;
-  onExportJson: () => void;
+  onExportJson?: () => void;
   onImportJson: (raw: string) => { ok: boolean; error?: string };
   onRequestResetDemo: () => void;
   onRequestDeleteAll: () => void;
+  onNotify?: (message: string, tone: 'success' | 'error' | 'info') => void;
 }
 
 const TRIGGER_LABELS: Record<BackupTrigger, { label: string; className: string }> = {
@@ -55,6 +70,8 @@ const TRIGGER_LABELS: Record<BackupTrigger, { label: string; className: string }
 
 export function DataView({
   snapshot,
+  categories,
+  todayKey,
   userEmail,
   lastCloudBackupAt,
   cloudBusy,
@@ -64,16 +81,85 @@ export function DataView({
   onCloudRestoreLatest,
   onRequestRollback,
   onRequestDeleteBackup,
-  onExportJson,
   onImportJson,
   onRequestResetDemo,
   onRequestDeleteAll,
+  onNotify,
 }: DataViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [backupLabel, setBackupLabel] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [showPasteBox, setShowPasteBox] = useState(false);
+
+  const bounds = useMemo(
+    () => getDefaultExportBounds(snapshot, todayKey),
+    [snapshot, todayKey],
+  );
+  const [fromDate, setFromDate] = useState<string>(() => bounds.minDate);
+  const [toDate, setToDate] = useState<string>(() => bounds.maxDate);
+  const [includeArchived, setIncludeArchived] = useState<boolean>(true);
+  const [activePreset, setActivePreset] = useState<'7d' | '30d' | '90d' | 'ytd' | 'all' | 'custom'>('all');
+  const [exportBusy, setExportBusy] = useState<'pdf' | 'excel' | 'csv' | 'json' | null>(null);
+
+  const effectiveFromDate = activePreset === 'all' ? bounds.minDate : fromDate;
+  const effectiveToDate = activePreset === 'all' ? bounds.maxDate : toDate;
+
+  const exportDataset = useMemo(
+    () =>
+      buildExportDataset(snapshot, categories, {
+        fromDate: effectiveFromDate,
+        toDate: effectiveToDate,
+        todayKey,
+        userEmail,
+        includeArchived,
+      }),
+    [snapshot, categories, effectiveFromDate, effectiveToDate, todayKey, userEmail, includeArchived],
+  );
+
+  const applyPreset = (preset: '7d' | '30d' | '90d' | 'ytd' | 'all') => {
+    setActivePreset(preset);
+    if (preset === '7d') {
+      setFromDate(shiftDateKey(todayKey, -6));
+      setToDate(todayKey);
+    } else if (preset === '30d') {
+      setFromDate(shiftDateKey(todayKey, -29));
+      setToDate(todayKey);
+    } else if (preset === '90d') {
+      setFromDate(shiftDateKey(todayKey, -89));
+      setToDate(todayKey);
+    } else if (preset === 'ytd') {
+      setFromDate(`${todayKey.slice(0, 4)}-01-01`);
+      setToDate(todayKey);
+    } else {
+      setFromDate(bounds.minDate);
+      setToDate(bounds.maxDate);
+    }
+  };
+
+  const handleExportFormat = (format: 'pdf' | 'excel' | 'csv' | 'json') => {
+    setExportBusy(format);
+    try {
+      let filename = '';
+      if (format === 'pdf') {
+        filename = exportDatasetAsPdf(exportDataset, userEmail);
+      } else if (format === 'excel') {
+        filename = exportDatasetAsExcel(exportDataset, userEmail);
+      } else if (format === 'csv') {
+        filename = exportDatasetAsCsv(exportDataset);
+      } else {
+        filename = exportDatasetAsJson(exportDataset);
+      }
+      onNotify?.(`Exported ${filename}.`, 'success');
+    } catch (err) {
+      onNotify?.(
+        `Export failed: ${err instanceof Error ? err.message : 'Unable to generate file.'}`,
+        'error',
+      );
+    } finally {
+      window.setTimeout(() => setExportBusy(null), 250);
+    }
+  };
 
   const completionDayCount = Object.keys(snapshot.completions).length;
 
@@ -115,7 +201,7 @@ export function DataView({
   };
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 w-full max-w-5xl 2xl:max-w-6xl">
       <section className="bg-[#13181F] border border-[#262D38] rounded-xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
@@ -214,7 +300,7 @@ export function DataView({
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-medium text-[#E6EDF3] truncate max-w-[260px]">
+                        <span className="text-xs font-medium text-[#E6EDF3] truncate max-w-full sm:max-w-[280px]">
                           {item.label}
                         </span>
                         <span
@@ -269,12 +355,15 @@ export function DataView({
       <section className="bg-[#13181F] border border-[#262D38] rounded-xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="font-display text-base font-semibold text-[#E6EDF3]">
-              Export &amp; import JSON
-            </h2>
-            <p className="text-xs text-[#8B949E] leading-relaxed">
-              Versioned schema (v1) with strict date-key and task validation. Includes custom tags
-              and badge colors.
+            <div className="flex items-center gap-2">
+              <CalendarRange className="w-4 h-4 text-[#10B981]" />
+              <h2 className="font-display text-base font-semibold text-[#E6EDF3]">
+                Export &amp; import data
+              </h2>
+            </div>
+            <p className="text-xs text-[#8B949E] leading-relaxed max-w-lg">
+              Choose any date range and export a polished PDF report, multi-sheet Excel workbook,
+              CSV daily log, or re-importable JSON backup (v1).
             </p>
           </div>
           <div className="text-xs font-mono tabular-nums text-[#6E7681]">
@@ -282,22 +371,151 @@ export function DataView({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 pt-4 border-t border-[#262D38]">
+        {/* Date range controls */}
+        <div className="space-y-3 pt-4 border-t border-[#262D38]">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Export date range presets">
+            {(
+              [
+                { id: '7d', label: '7D' },
+                { id: '30d', label: '30D' },
+                { id: '90d', label: '90D' },
+                { id: 'ytd', label: 'This year' },
+                { id: 'all', label: 'All time' },
+              ] as const
+            ).map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset.id)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                  activePreset === preset.id
+                    ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#6EE7B7]'
+                    : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3] hover:border-[#343D4B]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-[#8B949E]">From date</span>
+              <input
+                type="date"
+                value={effectiveFromDate}
+                max={effectiveToDate || todayKey}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setFromDate(e.target.value);
+                  if (activePreset === 'all') setToDate(bounds.maxDate);
+                  setActivePreset('custom');
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-xs font-mono text-[#E6EDF3] [color-scheme:dark]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-[#8B949E]">To date</span>
+              <input
+                type="date"
+                value={effectiveToDate}
+                min={effectiveFromDate || undefined}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  if (activePreset === 'all') setFromDate(bounds.minDate);
+                  setToDate(e.target.value);
+                  setActivePreset('custom');
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-xs font-mono text-[#E6EDF3] [color-scheme:dark]"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label className="inline-flex items-center gap-2 text-xs text-[#8B949E] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => setIncludeArchived(e.target.checked)}
+                className="rounded border-[#343D4B] bg-[#0B0E11] text-[#10B981] focus:ring-[#10B981]"
+              />
+              <span>Include paused tasks</span>
+            </label>
+
+            <span className="text-[11px] font-mono tabular-nums text-[#6E7681]">
+              {exportDataset.daysCount} days · {exportDataset.activeDays} active ·{' '}
+              {exportDataset.totalCompleted} check-ins · {exportDataset.overallRatePct}% rate
+            </span>
+          </div>
+        </div>
+
+        {/* Multi-format export buttons */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[#262D38]">
           <button
             type="button"
-            onClick={onExportJson}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#E6EDF3] text-sm font-medium transition-colors cursor-pointer w-full sm:w-auto"
+            disabled={exportBusy !== null}
+            onClick={() => handleExportFormat('pdf')}
+            className="inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
           >
-            <Download className="w-4 h-4" />
-            <span>Export JSON</span>
+            {exportBusy === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileText className="w-3.5 h-3.5" />
+            )}
+            <span>Export PDF</span>
           </button>
 
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#E6EDF3] text-sm font-medium transition-colors cursor-pointer w-full sm:w-auto"
+            disabled={exportBusy !== null}
+            onClick={() => handleExportFormat('excel')}
+            className="inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#6EE7B7] text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
           >
-            <Upload className="w-4 h-4" />
+            {exportBusy === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+            )}
+            <span>Excel (.xlsx)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exportBusy !== null}
+            onClick={() => handleExportFormat('csv')}
+            className="inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#7DD3FC] text-xs font-medium transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            {exportBusy === 'csv' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Table2 className="w-3.5 h-3.5" />
+            )}
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exportBusy !== null}
+            onClick={() => handleExportFormat('json')}
+            className="inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#E6EDF3] text-xs font-medium transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            {exportBusy === 'json' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileJson className="w-3.5 h-3.5" />
+            )}
+            <span>Export JSON</span>
+          </button>
+        </div>
+
+        {/* JSON Import */}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 pt-3 border-t border-[#262D38]">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[#E6EDF3] text-xs font-medium transition-colors cursor-pointer w-full sm:w-auto"
+          >
+            <Upload className="w-3.5 h-3.5" />
             <span>Import JSON file</span>
           </button>
 

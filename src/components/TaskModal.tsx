@@ -11,12 +11,15 @@ import {
 } from '../types';
 import { CATEGORY_COLORS, getColorSpec, normalizeCategoryName } from '../lib/categories';
 
+import { getTodayKey, isValidDateKey, parseLocalDateKey, shiftDateKey } from '../lib/date';
+
 export interface TaskDraft {
   title: string;
   category: TaskCategory;
   categoryColor?: CategoryColorId;
   frequency: TaskFrequency;
   customDays: number[];
+  scheduledDate?: string;
   target: string;
   notes: string;
 }
@@ -24,6 +27,7 @@ export interface TaskDraft {
 interface TaskModalProps {
   open: boolean;
   editingTask: Task | null;
+  defaultDate?: string;
   categories: CategoryTag[];
   onAddCategory: (name: string, color: CategoryColorId) => { ok: boolean; error?: string; tag?: CategoryTag };
   onClose: () => void;
@@ -33,6 +37,7 @@ interface TaskModalProps {
 export function TaskModal({
   open,
   editingTask,
+  defaultDate,
   categories,
   onAddCategory,
   onClose,
@@ -40,8 +45,9 @@ export function TaskModal({
 }: TaskModalProps) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<TaskCategory>(categories[0]?.name || 'Personal');
-  const [frequency, setFrequency] = useState<TaskFrequency>('daily');
+  const [frequency, setFrequency] = useState<Exclude<TaskFrequency, 'weekdays'>>('daily');
   const [customDays, setCustomDays] = useState<number[]>([1, 3, 5]);
+  const [scheduledDate, setScheduledDate] = useState<string>(defaultDate || getTodayKey());
   const [target, setTarget] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -52,19 +58,29 @@ export function TaskModal({
   const [tagError, setTagError] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const todayKey = getTodayKey();
+  const initialDate = defaultDate && isValidDateKey(defaultDate) ? defaultDate : todayKey;
 
   useEffect(() => {
     if (!open) return;
     if (editingTask) {
       setTitle(editingTask.title);
       setCategory(editingTask.category);
-      setFrequency(editingTask.frequency);
+      // Map legacy 'weekdays' tasks cleanly to 'custom' Mon-Fri since Weekdays tab is removed
+      const nextFreq: Exclude<TaskFrequency, 'weekdays'> =
+        editingTask.frequency === 'weekdays' ? 'custom' : editingTask.frequency;
+      setFrequency(nextFreq);
       setCustomDays(
         editingTask.frequency === 'custom'
           ? editingTask.customDays
           : editingTask.frequency === 'weekdays'
             ? [1, 2, 3, 4, 5]
             : [1, 3, 5],
+      );
+      setScheduledDate(
+        editingTask.scheduledDate && isValidDateKey(editingTask.scheduledDate)
+          ? editingTask.scheduledDate
+          : initialDate,
       );
       setTarget(editingTask.target || '');
       setNotes(editingTask.notes || '');
@@ -73,6 +89,7 @@ export function TaskModal({
       setCategory(categories[0]?.name || 'Personal');
       setFrequency('daily');
       setCustomDays([1, 3, 5]);
+      setScheduledDate(initialDate);
       setTarget('');
       setNotes('');
     }
@@ -143,12 +160,16 @@ export function TaskModal({
       setError('Select at least one day for a custom schedule.');
       return;
     }
+    if (frequency === 'once' && !isValidDateKey(scheduledDate)) {
+      setError('Pick a valid calendar date for this task.');
+      return;
+    }
 
     const resolvedDays =
-      frequency === 'daily'
-        ? [0, 1, 2, 3, 4, 5, 6]
-        : frequency === 'weekdays'
-          ? [1, 2, 3, 4, 5]
+      frequency === 'once'
+        ? []
+        : frequency === 'daily'
+          ? [0, 1, 2, 3, 4, 5, 6]
           : customDays;
 
     const matchedTag = categories.find(
@@ -161,14 +182,24 @@ export function TaskModal({
       categoryColor: matchedTag?.color,
       frequency,
       customDays: resolvedDays,
+      scheduledDate: frequency === 'once' ? scheduledDate : undefined,
       target: target.trim().slice(0, MAX_TARGET_LEN),
       notes: notes.trim().slice(0, MAX_NOTES_LEN),
     });
   };
 
+  const formattedScheduledDate = isValidDateKey(scheduledDate)
+    ? parseLocalDateKey(scheduledDate).toLocaleDateString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : '';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-2 sm:p-4 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -176,10 +207,10 @@ export function TaskModal({
       aria-modal="true"
       aria-labelledby="task-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto scrollbar-thin bg-[#13181F] border border-[#262D38] rounded-xl shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#262D38]">
+      <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto scrollbar-thin bg-[#13181F] border border-[#262D38] rounded-xl shadow-2xl">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#262D38]">
           <h2 id="task-modal-title" className="font-display text-base font-semibold text-[#E6EDF3]">
-            {editingTask ? 'Edit task' : 'New recurring task'}
+            {editingTask ? 'Edit task' : 'New task'}
           </h2>
           <button
             type="button"
@@ -191,7 +222,7 @@ export function TaskModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 sm:space-y-5">
           <div className="space-y-1.5">
             <label htmlFor="task-title-input" className="block text-xs font-medium text-[#8B949E]">
               Task title
@@ -265,7 +296,7 @@ export function TaskModal({
 
             {addingTag && (
               <div className="p-3 rounded-lg bg-[#0B0E11] border border-[#262D38] space-y-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                   <input
                     type="text"
                     value={newTagName}
@@ -282,27 +313,29 @@ export function TaskModal({
                     }}
                     placeholder="Tag name (e.g., Fitness, Finance)"
                     aria-label="New custom tag name"
-                    className="flex-1 px-2.5 py-1.5 rounded-md bg-[#13181F] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-xs text-[#E6EDF3] placeholder:text-[#6E7681]"
+                    className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-md bg-[#13181F] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-xs text-[#E6EDF3] placeholder:text-[#6E7681]"
                   />
-                  <button
-                    type="button"
-                    onClick={handleCreateTag}
-                    className="px-3 py-1.5 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer"
-                  >
-                    Add
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingTag(false);
-                      setNewTagName('');
-                      setTagError(null);
-                    }}
-                    aria-label="Cancel new tag"
-                    className="p-1.5 rounded-md text-[#8B949E] hover:text-[#E6EDF3] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleCreateTag}
+                      className="px-3 py-1.5 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingTag(false);
+                        setNewTagName('');
+                        setTagError(null);
+                      }}
+                      aria-label="Cancel new tag"
+                      className="p-1.5 rounded-md text-[#8B949E] hover:text-[#E6EDF3] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2" role="radiogroup" aria-label="Choose badge color">
@@ -334,13 +367,13 @@ export function TaskModal({
           </div>
 
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-[#8B949E]">Frequency</span>
+            <span className="block text-xs font-medium text-[#8B949E]">Schedule</span>
             <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0B0E11] border border-[#262D38]">
               {(
                 [
                   { value: 'daily', label: 'Daily' },
-                  { value: 'weekdays', label: 'Weekdays' },
                   { value: 'custom', label: 'Custom' },
+                  { value: 'once', label: 'Pick date' },
                 ] as const
               ).map((opt) => (
                 <button
@@ -350,7 +383,7 @@ export function TaskModal({
                     setFrequency(opt.value);
                     if (error) setError(null);
                   }}
-                  className={`py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`py-1.5 px-1 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     frequency === opt.value
                       ? 'bg-[#1A212B] text-[#E6EDF3]'
                       : 'text-[#8B949E] hover:text-[#E6EDF3]'
@@ -365,7 +398,7 @@ export function TaskModal({
           {frequency === 'custom' && (
             <div className="space-y-1.5">
               <span className="block text-xs font-medium text-[#8B949E]">Active days</span>
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
                 {DAY_LABELS_SHORT.map((label, idx) => {
                   const selected = customDays.includes(idx);
                   return (
@@ -374,7 +407,7 @@ export function TaskModal({
                       type="button"
                       onClick={() => toggleCustomDay(idx)}
                       aria-pressed={selected}
-                      className={`py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                      className={`py-2 rounded-lg text-[10px] sm:text-xs font-medium border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-[#0E4429] border-[#10B981] text-[#E6EDF3]'
                           : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3] hover:border-[#343D4B]'
@@ -387,6 +420,61 @@ export function TaskModal({
               </div>
               <p className="text-[11px] text-[#6E7681]">
                 Non-selected days are skipped neutrally and never break your streak.
+              </p>
+            </div>
+          )}
+
+          {frequency === 'once' && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="task-date-input" className="text-xs font-medium text-[#8B949E]">
+                  Task date
+                </label>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduledDate(todayKey);
+                      if (error) setError(null);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                      scheduledDate === todayKey
+                        ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#6EE7B7]'
+                        : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3]'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduledDate(shiftDateKey(todayKey, 1));
+                      if (error) setError(null);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                      scheduledDate === shiftDateKey(todayKey, 1)
+                        ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#6EE7B7]'
+                        : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3]'
+                    }`}
+                  >
+                    Tomorrow
+                  </button>
+                </div>
+              </div>
+              <input
+                id="task-date-input"
+                type="date"
+                value={scheduledDate}
+                onChange={(e) => {
+                  setScheduledDate(e.target.value);
+                  if (error) setError(null);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-sm font-mono text-[#E6EDF3] [color-scheme:dark]"
+              />
+              <p className="text-[11px] text-[#6E7681]">
+                {formattedScheduledDate
+                  ? `Scheduled for ${formattedScheduledDate} (past, today, or future).`
+                  : 'Pick any calendar date to schedule this one-time task.'}
               </p>
             </div>
           )}

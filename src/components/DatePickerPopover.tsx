@@ -122,11 +122,6 @@ export function DatePickerPopover({
     return list;
   }, [viewYear, viewMonth, tasks, completions, todayKey]);
 
-  const todayObj = parseLocalDateKey(todayKey);
-  const canGoNextMonth =
-    viewYear < todayObj.getFullYear() ||
-    (viewYear === todayObj.getFullYear() && viewMonth < todayObj.getMonth());
-
   if (!open) return null;
 
   return (
@@ -134,7 +129,7 @@ export function DatePickerPopover({
       ref={popoverRef}
       role="dialog"
       aria-label="Pick a date"
-      className="fixed left-4 right-4 sm:absolute sm:left-0 sm:right-auto top-auto mt-2 z-40 sm:w-[290px] max-w-[calc(100vw-2rem)] bg-[#13181F] border border-[#343D4B] rounded-xl shadow-2xl p-3.5 space-y-3"
+      className="fixed left-3 right-3 top-20 mx-auto sm:mx-0 sm:absolute sm:left-0 sm:right-auto sm:top-full mt-2 z-40 w-[min(300px,calc(100vw-1.5rem))] bg-[#13181F] border border-[#343D4B] rounded-xl shadow-2xl p-3 sm:p-3.5 space-y-3"
     >
       {/* Month navigation */}
       <div className="flex items-center justify-between gap-2">
@@ -155,14 +150,13 @@ export function DatePickerPopover({
         </span>
         <button
           type="button"
-          disabled={!canGoNextMonth}
           onClick={() => {
             const dt = new Date(viewYear, viewMonth + 1, 1);
             setViewYear(dt.getFullYear());
             setViewMonth(dt.getMonth());
           }}
           aria-label="Next month"
-          className="p-1.5 rounded-lg text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+          className="p-1.5 rounded-lg text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors cursor-pointer"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
@@ -182,35 +176,39 @@ export function DatePickerPopover({
         {cells.map((cell) => {
           const isSelected = cell.dateKey === selectedDate;
           const hasPartial = !cell.isFuture && cell.completed > 0 && !cell.isPerfect;
+          const futurePlanned = cell.isFuture && getDayCompletionSummary(tasks, completions, cell.dateKey).total > 0;
           return (
             <button
               key={cell.dateKey}
               type="button"
-              disabled={cell.isFuture}
               onClick={() => {
                 onSelectDate(cell.dateKey);
                 onClose();
               }}
               aria-label={`${cell.dateKey}${cell.isFuture ? ' (upcoming)' : `: ${cell.completed}/${cell.total} done`}`}
               aria-pressed={isSelected}
-              className={`relative h-9 rounded-lg flex flex-col items-center justify-center font-mono tabular-nums text-xs transition-colors ${
-                cell.isFuture
-                  ? 'text-[#343D4B] cursor-not-allowed'
-                  : isSelected
-                    ? 'bg-[#10B981] text-[#052E16] font-semibold cursor-pointer'
-                    : cell.isToday
-                      ? 'bg-[#1A212B] text-[#39D353] ring-1 ring-[#10B981]/70 font-semibold cursor-pointer hover:bg-[#262D38]'
-                      : cell.inMonth
-                        ? 'text-[#E6EDF3] hover:bg-[#1A212B] cursor-pointer'
-                        : 'text-[#6E7681] hover:bg-[#1A212B] cursor-pointer'
+              className={`relative h-9 rounded-lg flex flex-col items-center justify-center font-mono tabular-nums text-xs transition-colors cursor-pointer ${
+                isSelected
+                  ? 'bg-[#10B981] text-[#052E16] font-semibold'
+                  : cell.isToday
+                    ? 'bg-[#1A212B] text-[#39D353] ring-1 ring-[#10B981]/70 font-semibold hover:bg-[#262D38]'
+                    : cell.inMonth
+                      ? cell.isFuture
+                        ? 'text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B]'
+                        : 'text-[#E6EDF3] hover:bg-[#1A212B]'
+                      : 'text-[#6E7681] hover:bg-[#1A212B]'
               }`}
             >
               <span>{cell.dayNum}</span>
-              {!cell.isFuture && !isSelected && (cell.isPerfect || hasPartial) && (
+              {!isSelected && (cell.isPerfect || hasPartial || futurePlanned) && (
                 <span
                   aria-hidden="true"
                   className={`w-1 h-1 rounded-full mt-0.5 ${
-                    cell.isPerfect ? 'bg-[#39D353]' : 'bg-[#006D32]'
+                    cell.isPerfect
+                      ? 'bg-[#39D353]'
+                      : hasPartial
+                        ? 'bg-[#006D32]'
+                        : 'bg-[#38BDF8]'
                   }`}
                 />
               )}

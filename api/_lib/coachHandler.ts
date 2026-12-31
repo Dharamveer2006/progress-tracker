@@ -149,12 +149,17 @@ const COACH_CHAT_RESPONSE_SCHEMA = {
           },
           frequency: {
             type: 'string',
-            enum: ['daily', 'weekdays', 'custom'],
+            enum: ['daily', 'weekdays', 'custom', 'once'],
+            description: 'Use "daily", "custom" (with customDays), or "once" (with scheduledDate for a single random day). Keep "weekdays" only when referring to existing legacy tasks.',
           },
           customDays: {
             type: 'array',
             items: { type: 'integer' },
             description: 'Day numbers 0=Sun..6=Sat when frequency is custom.',
+          },
+          scheduledDate: {
+            type: 'string',
+            description: 'YYYY-MM-DD local date key when frequency is "once" (can be past, today, or future).',
           },
           target: {
             type: 'string',
@@ -441,7 +446,12 @@ function normalizeAction(raw: Record<string, unknown>): Record<string, unknown> 
   copyStr('taskTitle', 120);
   copyStr('title', 80);
   copyStr('category', 24);
-  if (raw.frequency === 'daily' || raw.frequency === 'weekdays' || raw.frequency === 'custom') {
+  if (
+    raw.frequency === 'daily' ||
+    raw.frequency === 'weekdays' ||
+    raw.frequency === 'custom' ||
+    raw.frequency === 'once'
+  ) {
     out.frequency = raw.frequency;
   }
   if (Array.isArray(raw.customDays)) {
@@ -453,6 +463,9 @@ function normalizeAction(raw: Record<string, unknown>): Record<string, unknown> 
       ),
     ].sort((a, b) => a - b);
     if (days.length > 0) out.customDays = days;
+  }
+  if (typeof raw.scheduledDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.scheduledDate.trim())) {
+    out.scheduledDate = raw.scheduledDate.trim();
   }
   copyStr('target', 60);
   copyStr('notes', 240);
@@ -699,7 +712,7 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
           '1. For pure questions, explanations, coding, brainstorming, image analysis, or advice, return `actions: []` and give a rich, crisp Markdown answer (bold, bullets, numbered steps, fenced code blocks where helpful).',
           '2. When the user requests multiple changes in one prompt (even 5–20 steps), execute EVERY single requested action in order in one turn — do not stop early or ask them to repeat steps one by one.',
           '3. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
-          '4. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one. If they ask to add a task AND mark it done now, set `completeOnDate: true`.',
+          '4. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one. For a task on a specific random calendar day (past, today, or future), set `frequency: "once"` and `scheduledDate: "YYYY-MM-DD"`. If they ask to add a task AND mark it done now, set `completeOnDate: true`.',
           '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation dialog before running it. Mention that briefly in `reply`.',
           '6. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
         ].join('\n'),

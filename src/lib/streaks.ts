@@ -8,12 +8,17 @@ import type {
 import {
   getDayOfWeek,
   getMondayOfWeek,
+  isValidDateKey,
   listDateRange,
+  parseLocalDateKey,
   shiftDateKey,
 } from './date';
 
 /** Check whether a task is scheduled on a specific local calendar date. */
 export function isTaskScheduledOnDate(task: Task, dateKey: string): boolean {
+  if (task.frequency === 'once') {
+    return Boolean(task.scheduledDate) && task.scheduledDate === dateKey;
+  }
   const dow = getDayOfWeek(dateKey);
   if (task.frequency === 'daily') return true;
   if (task.frequency === 'weekdays') return dow >= 1 && dow <= 5;
@@ -25,6 +30,17 @@ export function isTaskScheduledOnDate(task: Task, dateKey: string): boolean {
 
 /** Human-readable schedule summary for unboxed metadata lines. */
 export function formatFrequencyLabel(task: Task): string {
+  if (task.frequency === 'once') {
+    if (!task.scheduledDate || !isValidDateKey(task.scheduledDate)) return 'One date';
+    const dt = parseLocalDateKey(task.scheduledDate);
+    const sameYear = dt.getFullYear() === new Date().getFullYear();
+    return dt.toLocaleDateString(
+      undefined,
+      sameYear
+        ? { month: 'short', day: 'numeric' }
+        : { month: 'short', day: 'numeric', year: 'numeric' },
+    );
+  }
   if (task.frequency === 'daily') return 'Daily';
   if (task.frequency === 'weekdays') return 'Weekdays';
   const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

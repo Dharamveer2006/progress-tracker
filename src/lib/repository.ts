@@ -23,7 +23,7 @@ import {
 import { isValidDateKey } from './date';
 
 const STORAGE_PREFIX = 'cadence:data:v1:';
-const VALID_FREQUENCIES: TaskFrequency[] = ['daily', 'weekdays', 'custom'];
+const VALID_FREQUENCIES: TaskFrequency[] = ['daily', 'weekdays', 'custom', 'once'];
 
 function storageKey(scopeKey: string): string {
   return `${STORAGE_PREFIX}${scopeKey}`;
@@ -54,13 +54,20 @@ function sanitizeTask(raw: unknown, index: number): Task | null {
   const customDays = [...new Set(rawCustomDays.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
 
   const normalizedCustomDays =
-    frequency === 'weekdays'
-      ? [1, 2, 3, 4, 5]
-      : frequency === 'daily'
-        ? [0, 1, 2, 3, 4, 5, 6]
-        : customDays.length > 0
-          ? customDays
-          : [1, 2, 3, 4, 5];
+    frequency === 'once'
+      ? []
+      : frequency === 'weekdays'
+        ? [1, 2, 3, 4, 5]
+        : frequency === 'daily'
+          ? [0, 1, 2, 3, 4, 5, 6]
+          : customDays.length > 0
+            ? customDays
+            : [1, 2, 3, 4, 5];
+
+  const scheduledDate =
+    frequency === 'once' && typeof raw.scheduledDate === 'string' && isValidDateKey(raw.scheduledDate.trim())
+      ? raw.scheduledDate.trim()
+      : undefined;
 
   const nowIso = new Date().toISOString();
 
@@ -71,6 +78,7 @@ function sanitizeTask(raw: unknown, index: number): Task | null {
     categoryColor,
     frequency,
     customDays: normalizedCustomDays,
+    ...(scheduledDate ? { scheduledDate } : {}),
     target: typeof raw.target === 'string' && raw.target.trim()
       ? raw.target.trim().slice(0, MAX_TARGET_LEN)
       : undefined,

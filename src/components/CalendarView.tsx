@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Plus,
 } from 'lucide-react';
 import type { CategoryTag, CompletionMap, Task } from '../types';
 import {
@@ -49,6 +50,7 @@ interface CalendarViewProps {
   onSelectDate: (dateKey: string) => void;
   onToggleCompletion: (dateKey: string, taskId: string) => void;
   onOpenInToday: (dateKey: string) => void;
+  onAddTaskForDate?: (dateKey: string) => void;
 }
 
 export function CalendarView({
@@ -60,6 +62,7 @@ export function CalendarView({
   onSelectDate,
   onToggleCompletion,
   onOpenInToday,
+  onAddTaskForDate,
 }: CalendarViewProps) {
   const initialDate = parseLocalDateKey(selectedDate);
   const [viewYear, setViewYear] = useState(initialDate.getFullYear());
@@ -248,7 +251,7 @@ export function CalendarView({
                   onClick={() => onSelectDate(cell.dateKey)}
                   aria-label={`${cell.dateKey}: ${cell.completed} of ${cell.total} completed`}
                   aria-pressed={isSelected}
-                  className={`relative min-h-[54px] sm:min-h-[82px] p-1.5 sm:p-2.5 flex flex-col justify-between text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#10B981] ${
+                  className={`relative min-h-[48px] sm:min-h-[76px] lg:min-h-[88px] p-1 sm:p-2.5 flex flex-col justify-between text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#10B981] ${
                     isSelected
                       ? 'bg-[#1A212B] ring-1 ring-inset ring-[#10B981]'
                       : cell.inMonth
@@ -325,17 +328,29 @@ export function CalendarView({
                   )}
                 </p>
               </div>
-              {!selectedIsFuture && (
-                <button
-                  type="button"
-                  onClick={() => onOpenInToday(selectedDate)}
-                  title="Open in Today view"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#10B981] hover:text-[#39D353] whitespace-nowrap shrink-0 cursor-pointer pt-0.5"
-                >
-                  <span>Full view</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {onAddTaskForDate && (
+                  <button
+                    type="button"
+                    onClick={() => onAddTaskForDate(selectedDate)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3 stroke-[2.5]" />
+                    <span>Add</span>
+                  </button>
+                )}
+                {!selectedIsFuture && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInToday(selectedDate)}
+                    title="Open in Today view"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#10B981] hover:text-[#39D353] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>Full view</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {!selectedIsFuture && (

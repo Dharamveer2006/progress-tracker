@@ -81,12 +81,15 @@ import { createSeedSnapshot } from './lib/seed';
 import { localStorageRepository } from './lib/repository';
 import { auth } from './lib/firebase';
 import {
+  backupSnapshotToCloud,
   deleteAllUserCloudData,
   ensureUserProfile,
   loadCoachHistory,
   restoreSnapshotFromCloud,
+  saveCoachHistory,
 } from './lib/cloudSync';
 import {
+  SqlUnavailableError,
   checkIsAdmin,
   createSqlBackup,
   deleteAllSqlUserData,
@@ -231,6 +234,7 @@ export default function App() {
     }
   });
   const lastSyncedStatsSigRef = useRef<string>('');
+  const sqlAvailableRef = useRef<boolean>(true);
   const snapshotRef = useRef<AppSnapshot>(snapshot);
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -431,14 +435,51 @@ export default function App() {
           }
         }
       } catch (err) {
-        console.error('Initial cloud sync check failed:', err);
-        if (!cancelled) {
-          pushToast(
-            err instanceof Error
-              ? err.message
-              : 'Could not sync with cloud storage. Local changes are still saved.',
-            'error',
-          );
+        if (err instanceof SqlUnavailableError) {
+          // Static/serverless host (e.g., Vercel without Express/Postgres) — seamlessly use Firestore
+          sqlAvailableRef.current = false;
+          try {
+            const [cloudBackup, cloudChat] = await Promise.all([
+              restoreSnapshotFromCloud(user).catch(() => null),
+              loadCoachHistory(user).catch(() => []),
+            ]);
+            if (cancelled) return;
+            if (cloudBackup?.snapshot) {
+              localStorageRepository.save(user.uid, cloudBackup.snapshot);
+              setSnapshot(cloudBackup.snapshot);
+              setLastCloudBackupAt(cloudBackup.savedAt);
+              lastSavedSqlSigRef.current = JSON.stringify({
+                tasks: cloudBackup.snapshot.tasks,
+                completions: cloudBackup.snapshot.completions,
+                categories: cloudBackup.snapshot.categories ?? [],
+                seeded: cloudBackup.snapshot.seeded,
+              });
+            } else {
+              const cur = snapshotRef.current;
+              lastSavedSqlSigRef.current = JSON.stringify({
+                tasks: cur.tasks,
+                completions: cur.completions,
+                categories: cur.categories ?? [],
+                seeded: cur.seeded,
+              });
+            }
+            if (cloudChat.length > 0) {
+              setCoachMessages(cloudChat);
+            }
+            setSqlBackups([]);
+          } catch (fallbackErr) {
+            console.error('Firestore fallback hydration failed:', fallbackErr);
+          }
+        } else {
+          console.error('Initial cloud sync check failed:', err);
+          if (!cancelled) {
+            pushToast(
+              err instanceof Error
+                ? err.message
+                : 'Could not sync with cloud storage. Local changes are still saved.',
+              'error',
+            );
+          }
         }
       } finally {
         if (!cancelled) {
@@ -453,7 +494,7 @@ export default function App() {
     };
   }, [user, isEmailVerified, pushToast]);
 
-  // Auto-save live state to PostgreSQL (debounced 1.2s) with rolling auto-backup checkpoints
+  // Auto-save live state to PostgreSQL (primary) or Firestore (Vercel serverless fallback)
   useEffect(() => {
     if (!user || !isEmailVerified || !sqlHydrated) return;
     const sig = JSON.stringify({
@@ -466,6 +507,15 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       lastSavedSqlSigRef.current = sig;
+      if (!sqlAvailableRef.current) {
+        void backupSnapshotToCloud(user, snapshot)
+          .then((res) => setLastCloudBackupAt(res.savedAt))
+          .catch((err) => {
+            console.error('Auto-sync to Firestore failed:', err);
+            lastSavedSqlSigRef.current = '';
+          });
+        return;
+      }
       void saveSqlSnapshot(snapshot, true)
         .then((res) => {
           if (res.autoBackupCreated && res.backups) {
@@ -474,6 +524,15 @@ export default function App() {
           }
         })
         .catch((err) => {
+          if (err instanceof SqlUnavailableError) {
+            sqlAvailableRef.current = false;
+            void backupSnapshotToCloud(user, snapshot)
+              .then((res) => setLastCloudBackupAt(res.savedAt))
+              .catch(() => {
+                lastSavedSqlSigRef.current = '';
+              });
+            return;
+          }
           console.error('Auto-sync to PostgreSQL failed:', err);
           lastSavedSqlSigRef.current = '';
         });
@@ -916,6 +975,10 @@ export default function App() {
   const handleSaveTask = useCallback(
     (draft: TaskDraft) => {
       const nowIso = new Date().toISOString();
+      const nextScheduledDate =
+        draft.frequency === 'once' && draft.scheduledDate && isValidDateKey(draft.scheduledDate)
+          ? draft.scheduledDate
+          : undefined;
       if (editingTask) {
         commitSnapshot((prev) => ({
           ...prev,
@@ -928,6 +991,7 @@ export default function App() {
                   categoryColor: draft.categoryColor,
                   frequency: draft.frequency,
                   customDays: draft.customDays,
+                  scheduledDate: nextScheduledDate,
                   target: draft.target || undefined,
                   notes: draft.notes || undefined,
                   updatedAt: nowIso,
@@ -944,6 +1008,7 @@ export default function App() {
           categoryColor: draft.categoryColor,
           frequency: draft.frequency,
           customDays: draft.customDays,
+          ...(nextScheduledDate ? { scheduledDate: nextScheduledDate } : {}),
           target: draft.target || undefined,
           notes: draft.notes || undefined,
           archived: false,
@@ -955,12 +1020,26 @@ export default function App() {
           ...prev,
           tasks: [...prev.tasks, newTask],
         }));
-        pushToast(`Added "${draft.title}".`, 'success');
+        if (nextScheduledDate && nextScheduledDate !== selectedDate) {
+          pushToast(
+            `Scheduled "${draft.title}" for ${formatDisplayDate(nextScheduledDate, todayKey)}.`,
+            'success',
+            {
+              label: 'View day',
+              onAction: () => {
+                setSelectedDate(nextScheduledDate);
+                setScheduleFilter('scheduled');
+              },
+            },
+          );
+        } else {
+          pushToast(`Added "${draft.title}".`, 'success');
+        }
       }
       setTaskModalOpen(false);
       setEditingTask(null);
     },
-    [editingTask, commitSnapshot, snapshot.tasks.length, pushToast],
+    [editingTask, commitSnapshot, snapshot.tasks.length, pushToast, selectedDate, todayKey],
   );
 
   const handleToggleArchive = useCallback(
@@ -1094,6 +1173,19 @@ export default function App() {
       if (!user) return;
       setCloudBusy('backup');
       try {
+        if (!sqlAvailableRef.current) {
+          const { savedAt } = await backupSnapshotToCloud(user, snapshot);
+          setLastCloudBackupAt(savedAt);
+          lastSavedSqlSigRef.current = JSON.stringify({
+            tasks: snapshot.tasks,
+            completions: snapshot.completions,
+            categories: snapshot.categories ?? [],
+            seeded: snapshot.seeded,
+          });
+          commitSnapshot((prev) => ({ ...prev, lastCloudBackupAt: savedAt }));
+          pushToast('Saved backup to your cloud account.', 'success');
+          return;
+        }
         const { backup, backups } = await createSqlBackup(snapshot, {
           label,
           trigger: 'manual',
@@ -1201,7 +1293,7 @@ export default function App() {
         return { ok: false, error: validated.error };
       }
       const prevSnapshot = snapshot;
-      if (user && isEmailVerified && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
+      if (user && isEmailVerified && sqlAvailableRef.current && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
         void createSqlBackup(prevSnapshot, { label: 'Before JSON import', trigger: 'pre-import' })
           .then((res) => setSqlBackups(res.backups))
           .catch(() => {});
@@ -1228,7 +1320,7 @@ export default function App() {
   const handleResetDemo = useCallback(() => {
     setConfirmState(null);
     const prevSnapshot = snapshot;
-    if (user && isEmailVerified && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
+    if (user && isEmailVerified && sqlAvailableRef.current && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
       void createSqlBackup(prevSnapshot, { label: 'Before demo reset', trigger: 'pre-reset' })
         .then((res) => setSqlBackups(res.backups))
         .catch(() => {});
@@ -1282,7 +1374,7 @@ export default function App() {
       setCoachMessages([]);
 
       await Promise.all([
-        deleteAllSqlUserData(),
+        sqlAvailableRef.current ? deleteAllSqlUserData() : Promise.resolve(),
         deleteAllUserCloudData(user).catch(() => {}),
       ]);
       pushToast('All local and cloud data deleted.', 'success');
@@ -1332,6 +1424,7 @@ export default function App() {
             category: t.category,
             frequency: t.frequency,
             customDays: t.customDays,
+            ...(t.scheduledDate ? { scheduledDate: t.scheduledDate } : {}),
             target: t.target,
             notes: t.notes,
             archived: t.archived,
@@ -1518,15 +1611,29 @@ export default function App() {
               }
               const tag = ensureCategory(action.category, action.color);
               const freq =
-                action.frequency === 'weekdays' || action.frequency === 'custom'
+                action.frequency === 'weekdays' ||
+                action.frequency === 'custom' ||
+                action.frequency === 'once'
                   ? action.frequency
-                  : 'daily';
+                  : action.scheduledDate && isValidDateKey(action.scheduledDate)
+                    ? 'once'
+                    : 'daily';
+              const scheduledDate =
+                freq === 'once'
+                  ? action.scheduledDate && isValidDateKey(action.scheduledDate)
+                    ? action.scheduledDate
+                    : action.date && isValidDateKey(action.date)
+                      ? action.date
+                      : selectedDate
+                  : undefined;
               const customDays =
-                freq === 'weekdays'
-                  ? [1, 2, 3, 4, 5]
-                  : freq === 'custom' && Array.isArray(action.customDays) && action.customDays.length > 0
-                    ? action.customDays
-                    : [0, 1, 2, 3, 4, 5, 6];
+                freq === 'once'
+                  ? []
+                  : freq === 'weekdays'
+                    ? [1, 2, 3, 4, 5]
+                    : freq === 'custom' && Array.isArray(action.customDays) && action.customDays.length > 0
+                      ? action.customDays
+                      : [0, 1, 2, 3, 4, 5, 6];
               const newTask: Task = {
                 id: makeId('task'),
                 title,
@@ -1534,6 +1641,7 @@ export default function App() {
                 categoryColor: tag.color,
                 frequency: freq,
                 customDays,
+                ...(scheduledDate ? { scheduledDate } : {}),
                 target: action.target?.slice(0, MAX_TARGET_LEN) || undefined,
                 notes: action.notes?.slice(0, MAX_NOTES_LEN) || undefined,
                 archived: false,
@@ -1575,14 +1683,22 @@ export default function App() {
                 ? ensureCategory(action.category, action.color)
                 : undefined;
               const nextFreq = action.frequency || target.frequency;
+              const nextScheduledDate =
+                nextFreq === 'once'
+                  ? action.scheduledDate && isValidDateKey(action.scheduledDate)
+                    ? action.scheduledDate
+                    : target.scheduledDate
+                  : undefined;
               const nextCustomDays =
-                nextFreq === 'weekdays'
-                  ? [1, 2, 3, 4, 5]
-                  : nextFreq === 'daily'
-                    ? [0, 1, 2, 3, 4, 5, 6]
-                    : Array.isArray(action.customDays) && action.customDays.length > 0
-                      ? action.customDays
-                      : target.customDays;
+                nextFreq === 'once'
+                  ? []
+                  : nextFreq === 'weekdays'
+                    ? [1, 2, 3, 4, 5]
+                    : nextFreq === 'daily'
+                      ? [0, 1, 2, 3, 4, 5, 6]
+                      : Array.isArray(action.customDays) && action.customDays.length > 0
+                        ? action.customDays
+                        : target.customDays;
               const nextTitle = action.title?.trim().slice(0, MAX_TITLE_LEN) || target.title;
               workingSnapshot = {
                 ...workingSnapshot,
@@ -1595,6 +1711,7 @@ export default function App() {
                         categoryColor: tag ? tag.color : t.categoryColor,
                         frequency: nextFreq,
                         customDays: nextCustomDays,
+                        scheduledDate: nextScheduledDate,
                         target: action.target !== undefined ? action.target.slice(0, MAX_TARGET_LEN) || undefined : t.target,
                         notes: action.notes !== undefined ? action.notes.slice(0, MAX_NOTES_LEN) || undefined : t.notes,
                         updatedAt: nowIso,
@@ -2056,15 +2173,23 @@ export default function App() {
               if (!user) break;
               setCloudBusy('backup');
               try {
-                const { backup, backups } = await createSqlBackup(workingSnapshot, {
-                  label: 'Assistant backup',
-                  trigger: 'manual',
-                });
-                setSqlBackups(backups);
-                setLastCloudBackupAt(backup.createdAt);
-                workingSnapshot = { ...workingSnapshot, lastCloudBackupAt: backup.createdAt };
-                snapshotDirty = true;
-                actionResults.push({ type: action.type, label: 'Saved cloud backup checkpoint', status: 'done' });
+                if (!sqlAvailableRef.current) {
+                  const { savedAt } = await backupSnapshotToCloud(user, workingSnapshot);
+                  setLastCloudBackupAt(savedAt);
+                  workingSnapshot = { ...workingSnapshot, lastCloudBackupAt: savedAt };
+                  snapshotDirty = true;
+                  actionResults.push({ type: action.type, label: 'Saved cloud backup checkpoint', status: 'done' });
+                } else {
+                  const { backup, backups } = await createSqlBackup(workingSnapshot, {
+                    label: 'Assistant backup',
+                    trigger: 'manual',
+                  });
+                  setSqlBackups(backups);
+                  setLastCloudBackupAt(backup.createdAt);
+                  workingSnapshot = { ...workingSnapshot, lastCloudBackupAt: backup.createdAt };
+                  snapshotDirty = true;
+                  actionResults.push({ type: action.type, label: 'Saved cloud backup checkpoint', status: 'done' });
+                }
               } finally {
                 setCloudBusy(null);
               }
@@ -2126,7 +2251,11 @@ export default function App() {
         setCoachMessages([]);
         if (user) {
           try {
-            await saveSqlCoachHistory([]);
+            if (sqlAvailableRef.current) {
+              await saveSqlCoachHistory([]);
+            } else {
+              await saveCoachHistory(user, []);
+            }
           } catch (err) {
             console.error('Could not clear coach history:', err);
           }
@@ -2149,7 +2278,11 @@ export default function App() {
 
       if (user) {
         try {
-          await saveSqlCoachHistory(finalThread);
+          if (sqlAvailableRef.current) {
+            await saveSqlCoachHistory(finalThread);
+          } else {
+            await saveCoachHistory(user, finalThread);
+          }
         } catch (err) {
           console.error('Could not persist coach chat history:', err);
         }
@@ -2181,7 +2314,11 @@ export default function App() {
     setCoachMessages([]);
     if (user) {
       try {
-        await saveSqlCoachHistory([]);
+        if (sqlAvailableRef.current) {
+          await saveSqlCoachHistory([]);
+        } else {
+          await saveCoachHistory(user, []);
+        }
         pushToast('Stride conversation cleared.', 'info');
       } catch (err) {
         console.error('Could not clear coach history:', err);
@@ -2380,7 +2517,7 @@ export default function App() {
 
       {/* Top Bar: Logo + Progress Tracker | Today / Calendar / Compete / Analytics / Data | AI Chat */}
       <header className="sticky top-0 z-30 bg-[#0B0E11]/90 backdrop-blur border-b border-[#262D38] pt-[env(safe-area-inset-top)]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3 md:gap-8">
+        <div className="max-w-7xl 2xl:max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 md:gap-6 lg:gap-8">
           <button
             type="button"
             onClick={() => handleSwitchView('today')}
@@ -2390,7 +2527,7 @@ export default function App() {
             <span className="truncate">Progress Tracker</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm" aria-label="Primary navigation">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-6 text-sm" aria-label="Primary navigation">
             {(
               [
                 { id: 'today', label: 'Today' },
@@ -2429,7 +2566,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCoachOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 md:py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 md:py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>Stride</span>
@@ -2438,13 +2575,13 @@ export default function App() {
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6">
+      <main className="relative z-10 flex-1 max-w-7xl 2xl:max-w-[1440px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 sm:space-y-6">
         {activeView === 'today' && (
           <>
             {/* Date Navigation with Inline Calendar Picker Popover & Completion Bar */}
             <section className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div ref={datePickerAnchorRef} className="relative flex items-center gap-2.5 min-w-0">
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
+                <div ref={datePickerAnchorRef} className="relative flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 min-w-0">
                   <div className="inline-flex items-center rounded-lg border border-[#262D38] bg-[#13181F] overflow-hidden shrink-0">
                     <button
                       type="button"
@@ -2456,12 +2593,9 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setSelectedDate((prev) => (prev < todayKey ? shiftDateKey(prev, 1) : prev))
-                      }
-                      disabled={isViewingToday}
+                      onClick={() => setSelectedDate((prev) => shiftDateKey(prev, 1))}
                       aria-label="Next day"
-                      className="p-2 text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] border-l border-[#262D38] transition-colors disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                      className="p-2 text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] border-l border-[#262D38] transition-colors cursor-pointer"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -2891,6 +3025,11 @@ export default function App() {
             onSelectDate={setSelectedDate}
             onToggleCompletion={handleToggleCompletionForDate}
             onOpenInToday={handleJumpToDateFromCalendar}
+            onAddTaskForDate={(dateKey) => {
+              setSelectedDate(dateKey);
+              setEditingTask(null);
+              setTaskModalOpen(true);
+            }}
           />
         )}
 
@@ -2930,6 +3069,8 @@ export default function App() {
         {activeView === 'data' && (
           <DataView
             snapshot={snapshot}
+            categories={categories}
+            todayKey={todayKey}
             userEmail={user.email}
             lastCloudBackupAt={lastCloudBackupAt}
             cloudBusy={cloudBusy}
@@ -2943,13 +3084,14 @@ export default function App() {
             onImportJson={handleImportJson}
             onRequestResetDemo={() => setConfirmState({ kind: 'reset-demo' })}
             onRequestDeleteAll={() => setConfirmState({ kind: 'delete-all' })}
+            onNotify={pushToast}
           />
         )}
 
         {activeView === 'admin' && isAdmin && <AdminView />}
       </main>
 
-      <footer className="relative z-10 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-6 border-t border-[#262D38] flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7681]">
+      <footer className="relative z-10 max-w-7xl 2xl:max-w-[1440px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-5 pb-24 md:pb-6 border-t border-[#262D38] flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7681]">
         <div className="flex items-center gap-2 min-w-0">
           {user.photoURL && (
             <img
@@ -3018,6 +3160,7 @@ export default function App() {
       <TaskModal
         open={taskModalOpen}
         editingTask={editingTask}
+        defaultDate={selectedDate}
         categories={categories}
         onAddCategory={handleAddCategory}
         onClose={() => {

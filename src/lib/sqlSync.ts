@@ -11,7 +11,17 @@ interface LoadStateResponse {
   error?: string;
 }
 
+export class SqlUnavailableError extends Error {
+  constructor(message = 'PostgreSQL API endpoint is unavailable in this environment.') {
+    super(message);
+    this.name = 'SqlUnavailableError';
+  }
+}
+
 async function parseJsonOrThrow<T>(res: Response, fallback: string): Promise<T> {
+  if (res.status === 404 || res.status === 405) {
+    throw new SqlUnavailableError();
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `${fallback} (HTTP ${res.status})`);
