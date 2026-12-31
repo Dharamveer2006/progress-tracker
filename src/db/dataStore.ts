@@ -901,6 +901,7 @@ export interface AdminUserDetail {
     title: string;
     category: string;
     frequency: string;
+    scheduledDate?: string;
     archived: boolean;
     target?: string;
   }[];
@@ -1053,6 +1054,7 @@ export async function getUserDetailForAdmin(targetUserId: number): Promise<Admin
       title: typeof t.title === 'string' ? t.title : 'Untitled task',
       category: typeof t.category === 'string' ? t.category : 'General',
       frequency: typeof t.frequency === 'string' ? t.frequency : 'daily',
+      ...(typeof t.scheduledDate === 'string' && t.scheduledDate ? { scheduledDate: t.scheduledDate } : {}),
       archived: Boolean(t.archived),
       ...(typeof t.target === 'string' && t.target ? { target: t.target } : {}),
     }));
@@ -1109,6 +1111,352 @@ export async function getUserDetailForAdmin(targetUserId: number): Promise<Admin
   } catch (error) {
     console.error('Failed to load user detail for admin:', error);
     throw new Error('Unable to load user details right now.', { cause: error });
+  }
+}
+
+export interface AdminUpdateUserInput {
+  displayName?: string;
+  email?: string;
+  photoUrl?: string;
+}
+
+export interface AdminUpdateTaskInput {
+  title?: string;
+  category?: string;
+  frequency?: string;
+  scheduledDate?: string;
+  target?: string;
+  archived?: boolean;
+}
+
+const VALID_FREQUENCIES = new Set(['daily', 'weekdays', 'custom', 'once']);
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function updateUserDetailsForAdmin(
+  targetUserId: number,
+  input: AdminUpdateUserInput,
+): Promise<AdminUserDetail | null> {
+  try {
+    const existingRows = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    const existing = existingRows[0];
+    if (!existing) return null;
+
+    const nextDisplayName =
+      typeof input.displayName === 'string'
+        ? input.displayName.trim().slice(0, 120)
+        : existing.displayName;
+    if (!nextDisplayName) {
+      throw new Error('Display name cannot be empty.');
+    }
+
+    const nextEmail =
+      typeof input.email === 'string'
+        ? normalizeEmail(input.email).slice(0, 254)
+        : existing.email;
+    if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+      throw new Error('Enter a valid email address.');
+    }
+
+    const nextPhotoUrl =
+      typeof input.photoUrl === 'string'
+        ? input.photoUrl.trim().slice(0, 500)
+        : existing.photoUrl;
+    if (nextPhotoUrl && !/^https?:\/\//i.test(nextPhotoUrl)) {
+      throw new Error('Photo URL must start with http:// or https:// (or leave blank).');
+    }
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          displayName: nextDisplayName,
+          email: nextEmail,
+          photoUrl: nextPhotoUrl,
+          updatedAt: now,
+        })
+        .where(eq(users.id, targetUserId));
+
+      if (nextEmail !== existing.email) {
+        await Promise.all([
+          tx
+            .update(userSnapshots)
+            .set({ ownerEmail: nextEmail })
+            .where(eq(userSnapshots.userId, targetUserId)),
+          tx
+            .update(snapshotBackups)
+            .set({ ownerEmail: nextEmail })
+            .where(eq(snapshotBackups.userId, targetUserId)),
+          tx
+            .update(coachMessages)
+            .set({ ownerEmail: nextEmail })
+            .where(eq(coachMessages.userId, targetUserId)),
+        ]);
+      }
+    });
+
+    return getUserDetailForAdmin(targetUserId);
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('Display name') || error.message.includes('email') || error.message.includes('Photo URL'))) {
+      throw error;
+    }
+    console.error('Failed to update user details for admin:', error);
+    throw new Error('Unable to update user details right now.', { cause: error });
+  }
+}
+
+export async function updateUserTaskForAdmin(
+  targetUserId: number,
+  taskId: string,
+  patch: AdminUpdateTaskInput,
+): Promise<AdminUserDetail | null> {
+  const cleanTaskId = taskId.trim();
+  if (!cleanTaskId) throw new Error('Invalid task identifier.');
+
+  try {
+    const snapRows = await db
+      .select()
+      .from(userSnapshots)
+      .where(eq(userSnapshots.userId, targetUserId))
+      .limit(1);
+    const snap = snapRows[0];
+    if (!snap || !Array.isArray(snap.tasks)) {
+      return null;
+    }
+
+    const existingTasks = snap.tasks as Record<string, unknown>[];
+    let found = false;
+    const nowIso = new Date().toISOString();
+
+    const updatedTasks = existingTasks.map((t) => {
+      if (String(t.id ?? '') !== cleanTaskId) return t;
+      found = true;
+
+      const nextTitle =
+        typeof patch.title === 'string'
+          ? patch.title.trim().slice(0, 80)
+          : String(t.title ?? '');
+      if (!nextTitle) {
+        throw new Error('Task title cannot be empty.');
+      }
+
+      const nextCategory =
+        typeof patch.category === 'string'
+          ? (patch.category.trim().slice(0, 24) || 'Personal')
+          : String(t.category ?? 'Personal');
+
+      const nextFrequency =
+        typeof patch.frequency === 'string' && VALID_FREQUENCIES.has(patch.frequency)
+          ? patch.frequency
+          : String(t.frequency ?? 'daily');
+
+      const rawScheduled =
+        typeof patch.scheduledDate === 'string'
+          ? patch.scheduledDate.trim()
+          : typeof t.scheduledDate === 'string'
+            ? t.scheduledDate
+            : '';
+      const nextScheduledDate =
+        nextFrequency === 'once' && DATE_KEY_RE.test(rawScheduled) ? rawScheduled : undefined;
+
+      const nextTarget =
+        typeof patch.target === 'string'
+          ? patch.target.trim().slice(0, 60)
+          : typeof t.target === 'string'
+            ? t.target
+            : '';
+
+      const nextArchived =
+        typeof patch.archived === 'boolean' ? patch.archived : Boolean(t.archived);
+
+      return {
+        ...t,
+        title: nextTitle,
+        category: nextCategory,
+        frequency: nextFrequency,
+        scheduledDate: nextScheduledDate,
+        target: nextTarget || undefined,
+        archived: nextArchived,
+        updatedAt: nowIso,
+      };
+    });
+
+    if (!found) {
+      return null;
+    }
+
+    await db
+      .update(userSnapshots)
+      .set({
+        tasks: updatedTasks,
+        taskCount: updatedTasks.length,
+        clientUpdatedAt: nowIso,
+        updatedAt: new Date(),
+      })
+      .where(eq(userSnapshots.userId, targetUserId));
+
+    return getUserDetailForAdmin(targetUserId);
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('Task title') || error.message.includes('Invalid task'))) {
+      throw error;
+    }
+    console.error('Failed to update user task for admin:', error);
+    throw new Error('Unable to update task right now.', { cause: error });
+  }
+}
+
+export async function createUserTaskForAdmin(
+  targetUserId: number,
+  input: AdminUpdateTaskInput,
+): Promise<AdminUserDetail | null> {
+  const cleanTitle = typeof input.title === 'string' ? input.title.trim().slice(0, 80) : '';
+  if (!cleanTitle) {
+    throw new Error('Task title cannot be empty.');
+  }
+
+  const cleanCategory =
+    typeof input.category === 'string' ? input.category.trim().slice(0, 24) || 'Personal' : 'Personal';
+  const cleanFrequency =
+    typeof input.frequency === 'string' && VALID_FREQUENCIES.has(input.frequency)
+      ? input.frequency
+      : 'daily';
+  const rawScheduled = typeof input.scheduledDate === 'string' ? input.scheduledDate.trim() : '';
+  const cleanScheduledDate =
+    cleanFrequency === 'once' && DATE_KEY_RE.test(rawScheduled) ? rawScheduled : undefined;
+  const cleanTarget = typeof input.target === 'string' ? input.target.trim().slice(0, 60) : '';
+  const archived = Boolean(input.archived);
+
+  try {
+    const userRows = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    const targetUser = userRows[0];
+    if (!targetUser) return null;
+
+    const snapRows = await db
+      .select()
+      .from(userSnapshots)
+      .where(eq(userSnapshots.userId, targetUserId))
+      .limit(1);
+    const snap = snapRows[0];
+    const existingTasks =
+      snap && Array.isArray(snap.tasks) ? (snap.tasks as Record<string, unknown>[]) : [];
+
+    const nowIso = new Date().toISOString();
+    const newTask: Record<string, unknown> = {
+      id: `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      title: cleanTitle,
+      category: cleanCategory,
+      frequency: cleanFrequency,
+      customDays: [],
+      archived,
+      sortOrder: existingTasks.length,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...(cleanScheduledDate ? { scheduledDate: cleanScheduledDate } : {}),
+      ...(cleanTarget ? { target: cleanTarget } : {}),
+    };
+
+    const nextTasks = [...existingTasks, newTask].slice(0, 200);
+
+    await db
+      .insert(userSnapshots)
+      .values({
+        userId: targetUser.id,
+        ownerUid: targetUser.uid,
+        ownerEmail: normalizeEmail(targetUser.email),
+        schemaVersion: 1,
+        tasks: nextTasks,
+        completions: snap?.completions && typeof snap.completions === 'object' ? snap.completions : {},
+        categories: snap?.categories && Array.isArray(snap.categories) ? snap.categories : [],
+        seeded: Boolean(snap?.seeded),
+        taskCount: nextTasks.length,
+        completionDayCount: snap?.completionDayCount ?? 0,
+        clientUpdatedAt: nowIso,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: userSnapshots.userId,
+        set: {
+          tasks: nextTasks,
+          taskCount: nextTasks.length,
+          clientUpdatedAt: nowIso,
+          updatedAt: new Date(),
+        },
+      });
+
+    return getUserDetailForAdmin(targetUserId);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Task title')) {
+      throw error;
+    }
+    console.error('Failed to create user task for admin:', error);
+    throw new Error('Unable to create task right now.', { cause: error });
+  }
+}
+
+export async function deleteUserTaskForAdmin(
+  targetUserId: number,
+  taskId: string,
+): Promise<AdminUserDetail | null> {
+  const cleanTaskId = taskId.trim();
+  if (!cleanTaskId) throw new Error('Invalid task identifier.');
+
+  try {
+    const snapRows = await db
+      .select()
+      .from(userSnapshots)
+      .where(eq(userSnapshots.userId, targetUserId))
+      .limit(1);
+    const snap = snapRows[0];
+    if (!snap || !Array.isArray(snap.tasks)) {
+      return null;
+    }
+
+    const existingTasks = snap.tasks as Record<string, unknown>[];
+    const nextTasks = existingTasks.filter((t) => String(t.id ?? '') !== cleanTaskId);
+    if (nextTasks.length === existingTasks.length) {
+      return null;
+    }
+
+    const nowIso = new Date().toISOString();
+    await db
+      .update(userSnapshots)
+      .set({
+        tasks: nextTasks,
+        taskCount: nextTasks.length,
+        clientUpdatedAt: nowIso,
+        updatedAt: new Date(),
+      })
+      .where(eq(userSnapshots.userId, targetUserId));
+
+    return getUserDetailForAdmin(targetUserId);
+  } catch (error) {
+    console.error('Failed to delete user task for admin:', error);
+    throw new Error('Unable to remove task right now.', { cause: error });
+  }
+}
+
+export async function deleteUserForAdmin(
+  targetUserId: number,
+  actingAdminUid: string,
+): Promise<{ ok: boolean; deletedUid?: string; error?: string }> {
+  try {
+    const existingRows = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    const target = existingRows[0];
+    if (!target) {
+      return { ok: false, error: 'User not found.' };
+    }
+    if (target.uid === actingAdminUid) {
+      return {
+        ok: false,
+        error: 'You cannot remove your own currently signed-in admin account.',
+      };
+    }
+
+    await db.delete(users).where(eq(users.id, targetUserId));
+    return { ok: true, deletedUid: target.uid };
+  } catch (error) {
+    console.error('Failed to remove user for admin:', error);
+    throw new Error('Unable to remove user right now.', { cause: error });
   }
 }
 

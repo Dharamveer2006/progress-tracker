@@ -3088,7 +3088,9 @@ export default function App() {
           />
         )}
 
-        {activeView === 'admin' && isAdmin && <AdminView />}
+        {activeView === 'admin' && isAdmin && (
+          <AdminView currentUserUid={user.uid} onNotify={pushToast} />
+        )}
       </main>
 
       <footer className="relative z-10 max-w-7xl 2xl:max-w-[1440px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-5 pb-24 md:pb-6 border-t border-[#262D38] flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7681]">

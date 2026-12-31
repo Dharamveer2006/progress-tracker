@@ -157,6 +157,7 @@ export interface AdminUserDetail {
     title: string;
     category: string;
     frequency: string;
+    scheduledDate?: string;
     archived: boolean;
     target?: string;
   }[];
@@ -216,4 +217,72 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 export async function fetchAdminUserDetail(userId: number): Promise<AdminUserDetail> {
   const res = await authFetch(`/api/admin/users/${userId}`, { method: 'GET' });
   return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to load user details');
+}
+
+export interface AdminUpdateUserInput {
+  displayName?: string;
+  email?: string;
+  photoUrl?: string;
+}
+
+export interface AdminUpdateTaskInput {
+  title?: string;
+  category?: string;
+  frequency?: string;
+  scheduledDate?: string;
+  target?: string;
+  archived?: boolean;
+}
+
+export async function updateAdminUserDetails(
+  userId: number,
+  input: { displayName: string; email: string; photoUrl: string },
+): Promise<AdminUserDetail> {
+  const res = await authFetch(`/api/admin/users/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to update user details');
+}
+
+export async function deleteAdminUser(
+  userId: number,
+): Promise<{ ok: boolean; deletedUid?: string }> {
+  const res = await authFetch(`/api/admin/users/${userId}`, {
+    method: 'DELETE',
+  });
+  return parseJsonOrThrow(res, 'Unable to remove user');
+}
+
+export async function createAdminUserTask(
+  userId: number,
+  input: AdminUpdateTaskInput,
+): Promise<AdminUserDetail> {
+  const res = await authFetch(`/api/admin/users/${userId}/tasks`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to add task');
+}
+
+export async function updateAdminUserTask(
+  userId: number,
+  taskId: string,
+  patch: AdminUpdateTaskInput,
+): Promise<AdminUserDetail> {
+  const res = await authFetch(`/api/admin/users/${userId}/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to update task');
+}
+
+export async function deleteAdminUserTask(
+  userId: number,
+  taskId: string,
+): Promise<AdminUserDetail> {
+  const res = await authFetch(`/api/admin/users/${userId}/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'DELETE',
+  });
+  return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to remove task');
 }

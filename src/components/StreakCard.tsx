@@ -270,7 +270,7 @@ export function StreakCard({
                       day.total === 0 ? 'Rest day' : `${day.completed} of ${day.total} completed`
                     }`}
                     aria-pressed={isSelected}
-                    className={`relative z-10 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6EDF3] ${
+                    className={`relative z-10 w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6EDF3] ${
                       day.isPerfect
                         ? day.isToday
                           ? 'bg-[#39D353] text-[#052E16]'

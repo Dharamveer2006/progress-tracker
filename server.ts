@@ -13,8 +13,11 @@ import { isTokenAdmin, requireAdmin, requireAuth } from './src/middleware/auth.t
 import type { AuthRequest } from './src/middleware/auth.ts';
 import {
   createNamedBackup,
+  createUserTaskForAdmin,
   deleteAllAccountData,
   deleteBackupById,
+  deleteUserForAdmin,
+  deleteUserTaskForAdmin,
   getOrCreateUser,
   getUserDetailForAdmin,
   listAllUsersForAdmin,
@@ -23,6 +26,8 @@ import {
   replaceCoachMessages,
   rollbackSnapshotToBackup,
   saveUserSnapshotState,
+  updateUserDetailsForAdmin,
+  updateUserTaskForAdmin,
 } from './src/db/dataStore.ts';
 import type { BackupTrigger } from './src/db/dataStore.ts';
 
@@ -238,6 +243,136 @@ async function startServer() {
     } catch (error) {
       console.error('GET /api/admin/users/:userId failed:', error);
       const message = error instanceof Error ? error.message : 'Unable to load user details.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.patch('/api/admin/users/:userId', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const updated = await updateUserDetailsForAdmin(targetUserId, {
+        displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+        email: typeof body.email === 'string' ? body.email : undefined,
+        photoUrl: typeof body.photoUrl === 'string' ? body.photoUrl : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (error) {
+      console.error('PATCH /api/admin/users/:userId failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to update user details.';
+      const status =
+        message.includes('Display name') || message.includes('email') || message.includes('Photo URL')
+          ? 400
+          : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.delete('/api/admin/users/:userId', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
+    try {
+      const result = await deleteUserForAdmin(targetUserId, req.user!.uid);
+      if (!result.ok) {
+        const status = result.error?.includes('own') ? 400 : 404;
+        res.status(status).json({ error: result.error || 'Unable to remove user.' });
+        return;
+      }
+      res.json({ ok: true, deletedUid: result.deletedUid });
+    } catch (error) {
+      console.error('DELETE /api/admin/users/:userId failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to remove user.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/admin/users/:userId/tasks', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const updated = await createUserTaskForAdmin(targetUserId, {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        category: typeof body.category === 'string' ? body.category : undefined,
+        frequency: typeof body.frequency === 'string' ? body.frequency : undefined,
+        scheduledDate: typeof body.scheduledDate === 'string' ? body.scheduledDate : undefined,
+        target: typeof body.target === 'string' ? body.target : undefined,
+        archived: typeof body.archived === 'boolean' ? body.archived : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      res.status(201).json(updated);
+    } catch (error) {
+      console.error('POST /api/admin/users/:userId/tasks failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to create task.';
+      const status = message.includes('Task title') ? 400 : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.patch('/api/admin/users/:userId/tasks/:taskId', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    const taskId = typeof req.params.taskId === 'string' ? req.params.taskId : '';
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0 || !taskId) {
+      res.status(400).json({ error: 'Invalid user or task identifier.' });
+      return;
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const updated = await updateUserTaskForAdmin(targetUserId, taskId, {
+        title: typeof body.title === 'string' ? body.title : undefined,
+        category: typeof body.category === 'string' ? body.category : undefined,
+        frequency: typeof body.frequency === 'string' ? body.frequency : undefined,
+        scheduledDate: typeof body.scheduledDate === 'string' ? body.scheduledDate : undefined,
+        target: typeof body.target === 'string' ? body.target : undefined,
+        archived: typeof body.archived === 'boolean' ? body.archived : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'User or task not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (error) {
+      console.error('PATCH /api/admin/users/:userId/tasks/:taskId failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to update task.';
+      const status = message.includes('Task title') ? 400 : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.delete('/api/admin/users/:userId/tasks/:taskId', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    const taskId = typeof req.params.taskId === 'string' ? req.params.taskId : '';
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0 || !taskId) {
+      res.status(400).json({ error: 'Invalid user or task identifier.' });
+      return;
+    }
+    try {
+      const updated = await deleteUserTaskForAdmin(targetUserId, taskId);
+      if (!updated) {
+        res.status(404).json({ error: 'User or task not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (error) {
+      console.error('DELETE /api/admin/users/:userId/tasks/:taskId failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to remove task.';
       res.status(500).json({ error: message });
     }
   });

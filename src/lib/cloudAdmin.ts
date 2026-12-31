@@ -1,9 +1,17 @@
-import { collection, doc, getDoc, getDocs, limit, query } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import type { CoachMessage } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import type { AdminOverviewResponse, AdminUserDetail, AdminUserSummary } from './sqlSync';
+import type {
+  AdminOverviewResponse,
+  AdminUpdateTaskInput,
+  AdminUpdateUserInput,
+  AdminUserDetail,
+  AdminUserSummary,
+} from './sqlSync';
 
-const ADMIN_USER_LIST_LIMIT = 100;
+const ADMIN_USER_LIST_LIMIT = 500;
+const VALID_FREQUENCIES = new Set(['daily', 'weekdays', 'custom', 'once']);
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function toIsoString(val: unknown): string {
   if (typeof val === 'string') return val;
@@ -38,7 +46,7 @@ export async function fetchFirestoreAdminOverview(): Promise<AdminOverviewRespon
         const messages = coachData && Array.isArray(coachData.messages) ? coachData.messages : [];
 
         return {
-          id: idx + 1,
+          id: 0,
           uid,
           email: typeof u.email === 'string' ? u.email : '',
           displayName: typeof u.displayName === 'string' && u.displayName ? u.displayName : 'Progress Tracker User',
@@ -105,6 +113,7 @@ export async function fetchFirestoreAdminUserDetail(uid: string): Promise<AdminU
       title: typeof t.title === 'string' ? t.title : 'Untitled task',
       category: typeof t.category === 'string' ? t.category : 'General',
       frequency: typeof t.frequency === 'string' ? t.frequency : 'daily',
+      ...(typeof t.scheduledDate === 'string' && t.scheduledDate ? { scheduledDate: t.scheduledDate } : {}),
       archived: Boolean(t.archived),
       ...(typeof t.target === 'string' && t.target ? { target: t.target } : {}),
     }));
@@ -139,7 +148,7 @@ export async function fetchFirestoreAdminUserDetail(uid: string): Promise<AdminU
 
     return {
       user: {
-        id: 1,
+        id: 0,
         uid,
         email: typeof u.email === 'string' ? u.email : '',
         displayName: typeof u.displayName === 'string' && u.displayName ? u.displayName : 'Progress Tracker User',
@@ -172,5 +181,259 @@ export async function fetchFirestoreAdminUserDetail(uid: string): Promise<AdminU
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateFirestoreUserDetails(
+  uid: string,
+  input: AdminUpdateUserInput,
+): Promise<AdminUserDetail | null> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  const nextDisplayName = typeof input.displayName === 'string' ? input.displayName.trim().slice(0, 120) : '';
+  if (!nextDisplayName) {
+    throw new Error('Display name cannot be empty.');
+  }
+
+  const nextEmail = typeof input.email === 'string' ? input.email.trim().toLowerCase().slice(0, 254) : '';
+  if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+    throw new Error('Enter a valid email address.');
+  }
+
+  const nextPhotoUrl = typeof input.photoUrl === 'string' ? input.photoUrl.trim().slice(0, 500) : '';
+  if (nextPhotoUrl && !/^https?:\/\//i.test(nextPhotoUrl)) {
+    throw new Error('Photo URL must start with http:// or https:// (or leave blank).');
+  }
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+
+    await updateDoc(ref, {
+      displayName: nextDisplayName,
+      email: nextEmail,
+      photoURL: nextPhotoUrl,
+      updatedAt: serverTimestamp(),
+    });
+
+    return fetchFirestoreAdminUserDetail(uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFirestoreUserTask(
+  uid: string,
+  taskId: string,
+  patch: AdminUpdateTaskInput,
+): Promise<AdminUserDetail | null> {
+  const path = `users/${uid}/backups/latest`;
+  const ref = doc(db, 'users', uid, 'backups', 'latest');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    const existingTasks = Array.isArray(data.tasks) ? (data.tasks as Record<string, unknown>[]) : [];
+
+    let found = false;
+    const nowIso = new Date().toISOString();
+    const updatedTasks = existingTasks.map((t) => {
+      if (String(t.id ?? '') !== taskId) return t;
+      found = true;
+
+      const nextTitle =
+        typeof patch.title === 'string'
+          ? patch.title.trim().slice(0, 80)
+          : String(t.title ?? '');
+      if (!nextTitle) {
+        throw new Error('Task title cannot be empty.');
+      }
+
+      const nextCategory =
+        typeof patch.category === 'string'
+          ? (patch.category.trim().slice(0, 24) || 'Personal')
+          : String(t.category ?? 'Personal');
+
+      const nextFrequency =
+        typeof patch.frequency === 'string' && VALID_FREQUENCIES.has(patch.frequency)
+          ? patch.frequency
+          : String(t.frequency ?? 'daily');
+
+      const rawScheduled =
+        typeof patch.scheduledDate === 'string'
+          ? patch.scheduledDate.trim()
+          : typeof t.scheduledDate === 'string'
+            ? t.scheduledDate
+            : '';
+
+      const nextTarget =
+        typeof patch.target === 'string'
+          ? patch.target.trim().slice(0, 60)
+          : typeof t.target === 'string'
+            ? t.target
+            : '';
+
+      const nextArchived =
+        typeof patch.archived === 'boolean' ? patch.archived : Boolean(t.archived);
+
+      const cleaned: Record<string, unknown> = {
+        ...t,
+        title: nextTitle,
+        category: nextCategory,
+        frequency: nextFrequency,
+        archived: nextArchived,
+        updatedAt: nowIso,
+      };
+      if (nextFrequency === 'once' && DATE_KEY_RE.test(rawScheduled)) {
+        cleaned.scheduledDate = rawScheduled;
+      } else {
+        delete cleaned.scheduledDate;
+      }
+      if (nextTarget) {
+        cleaned.target = nextTarget;
+      } else {
+        delete cleaned.target;
+      }
+      return cleaned;
+    });
+
+    if (!found) return null;
+
+    await updateDoc(ref, {
+      schemaVersion: 1,
+      tasks: updatedTasks,
+      taskCount: updatedTasks.length,
+      clientSavedAt: nowIso,
+      updatedAt: serverTimestamp(),
+    });
+
+    return fetchFirestoreAdminUserDetail(uid);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Task title')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function createFirestoreUserTask(
+  uid: string,
+  input: AdminUpdateTaskInput,
+): Promise<AdminUserDetail | null> {
+  const cleanTitle = typeof input.title === 'string' ? input.title.trim().slice(0, 80) : '';
+  if (!cleanTitle) {
+    throw new Error('Task title cannot be empty.');
+  }
+
+  const cleanCategory =
+    typeof input.category === 'string' ? input.category.trim().slice(0, 24) || 'Personal' : 'Personal';
+  const cleanFrequency =
+    typeof input.frequency === 'string' && VALID_FREQUENCIES.has(input.frequency)
+      ? input.frequency
+      : 'daily';
+  const rawScheduled = typeof input.scheduledDate === 'string' ? input.scheduledDate.trim() : '';
+  const cleanTarget = typeof input.target === 'string' ? input.target.trim().slice(0, 60) : '';
+  const archived = Boolean(input.archived);
+
+  const path = `users/${uid}/backups/latest`;
+  const ref = doc(db, 'users', uid, 'backups', 'latest');
+  try {
+    const snap = await getDoc(ref);
+    const data = snap.exists() ? (snap.data() as Record<string, unknown>) : null;
+    const existingTasks =
+      data && Array.isArray(data.tasks) ? (data.tasks as Record<string, unknown>[]) : [];
+
+    const nowIso = new Date().toISOString();
+    const newTask: Record<string, unknown> = {
+      id: `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      title: cleanTitle,
+      category: cleanCategory,
+      frequency: cleanFrequency,
+      customDays: [],
+      archived,
+      sortOrder: existingTasks.length,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...(cleanFrequency === 'once' && DATE_KEY_RE.test(rawScheduled)
+        ? { scheduledDate: rawScheduled }
+        : {}),
+      ...(cleanTarget ? { target: cleanTarget } : {}),
+    };
+
+    const nextTasks = [...existingTasks, newTask].slice(0, 200);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        schemaVersion: 1,
+        taskCount: nextTasks.length,
+        tasks: nextTasks,
+        completions: {},
+        seeded: false,
+        clientSavedAt: nowIso,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        schemaVersion: 1,
+        tasks: nextTasks,
+        taskCount: nextTasks.length,
+        clientSavedAt: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return fetchFirestoreAdminUserDetail(uid);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Task title')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteFirestoreUserTask(
+  uid: string,
+  taskId: string,
+): Promise<AdminUserDetail | null> {
+  const path = `users/${uid}/backups/latest`;
+  const ref = doc(db, 'users', uid, 'backups', 'latest');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    const existingTasks = Array.isArray(data.tasks) ? (data.tasks as Record<string, unknown>[]) : [];
+    const nextTasks = existingTasks.filter((t) => String(t.id ?? '') !== taskId);
+    if (nextTasks.length === existingTasks.length) return null;
+
+    const nowIso = new Date().toISOString();
+    await updateDoc(ref, {
+      schemaVersion: 1,
+      tasks: nextTasks,
+      taskCount: nextTasks.length,
+      clientSavedAt: nowIso,
+      updatedAt: serverTimestamp(),
+    });
+
+    return fetchFirestoreAdminUserDetail(uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFirestoreUser(uid: string, currentAdminUid?: string): Promise<void> {
+  if (currentAdminUid && uid === currentAdminUid) {
+    throw new Error('You cannot remove your own currently signed-in admin account.');
+  }
+  const path = `users/${uid}`;
+  try {
+    await Promise.all([
+      deleteDoc(doc(db, 'users', uid, 'backups', 'latest')).catch(() => {}),
+      deleteDoc(doc(db, 'users', uid, 'coach', 'default')).catch(() => {}),
+    ]);
+    await deleteDoc(doc(db, 'users', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
