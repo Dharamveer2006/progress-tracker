@@ -1,13 +1,16 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import {
   AlertCircle,
   Check,
+  Copy,
   ExternalLink,
   Globe,
+  ImagePlus,
   Loader2,
   Maximize2,
   Minimize2,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -21,6 +24,18 @@ import type {
   Task,
 } from '../types';
 
+export interface CoachImageAttachment {
+  mimeType: string;
+  data: string;
+  name: string;
+  previewUrl: string;
+}
+
+export interface CoachSendOptions {
+  webSearch?: boolean;
+  image?: { mimeType: string; data: string };
+}
+
 interface CoachDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -32,17 +47,20 @@ interface CoachDrawerProps {
   analytics: OverallAnalytics;
   messages: CoachMessage[];
   historyLoading: boolean;
-  onSendMessage: (text: string, options?: { webSearch?: boolean }) => Promise<void>;
+  onSendMessage: (text: string, options?: CoachSendOptions) => Promise<void>;
   onClearHistory: () => Promise<void>;
   onApplyTweak?: (tweak: CoachTaskTweak) => void;
 }
 
 const STARTER_PROMPTS: { text: string; search?: boolean }[] = [
+  { text: 'Explain how spaced repetition works in 5 bullets' },
   { text: 'Add a daily 20-min walk task under Health' },
   { text: 'Analyze my habits and suggest tweaks' },
   { text: 'Search Google for the best science-backed habit stacking tips', search: true },
-  { text: 'Explain how spaced repetition works in 5 bullets' },
 ];
+
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 function isSafeHttpUrl(url: string): boolean {
   try {
@@ -224,10 +242,17 @@ export function CoachDrawer({
   const [sending, setSending] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [chatError, setChatError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [attachment, setAttachment] = useState<CoachImageAttachment | null>(null);
+  const [chatError, setChatError] = useState<{
+    message: string;
+    canRetryWithoutSearch?: boolean;
+    lastText?: string;
+  } | null>(null);
 
   const endRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -254,21 +279,106 @@ export function CoachDrawer({
     }
   }, [open]);
 
+  // Auto-resize composer textarea cleanly
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [draft, open]);
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      setCopiedId(null);
+    }
+  };
+
+  const handlePickImage = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (fileRef.current) fileRef.current.value = '';
+    if (!file) return;
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      setChatError({ message: 'Please choose a PNG, JPEG, or WebP image.' });
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setChatError({ message: 'Image must be 4 MB or smaller.' });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx < 0) {
+        setChatError({ message: 'Could not read the selected image.' });
+        return;
+      }
+      setChatError(null);
+      setWebSearch(false);
+      setAttachment({
+        mimeType: file.type,
+        data: result.slice(commaIdx + 1),
+        name: file.name,
+        previewUrl: result,
+      });
+    };
+    reader.onerror = () => {
+      setChatError({ message: 'Could not read the selected image.' });
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleChatSubmit = async (textToSend?: string, forceSearch?: boolean) => {
     const clean = (textToSend ?? draft).trim();
-    if (!clean || sending) return;
-    const useSearch = forceSearch ?? (webSearch ? true : undefined);
+    const activeAttachment = textToSend !== undefined ? null : attachment;
+    if ((!clean && !activeAttachment) || sending) return;
+
+    const promptText = clean || 'Analyze this image and help me with it.';
+    const useSearch = activeAttachment ? false : (forceSearch ?? (webSearch ? true : false));
+
     setChatError(null);
-    if (!textToSend) setDraft('');
+    if (textToSend === undefined) {
+      setDraft('');
+      setAttachment(null);
+    }
     setSending(true);
     try {
-      await onSendMessage(clean, useSearch !== undefined ? { webSearch: useSearch } : undefined);
+      await onSendMessage(promptText, {
+        webSearch: useSearch,
+        ...(activeAttachment
+          ? { image: { mimeType: activeAttachment.mimeType, data: activeAttachment.data } }
+          : {}),
+      });
     } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Unable to reach Gemini right now.');
+      const errMsg = err instanceof Error ? err.message : 'Unable to reach Gemini right now.';
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const isQuotaSearch = code === 'SEARCH_QUOTA_EXCEEDED';
+      setChatError({
+        message: errMsg,
+        canRetryWithoutSearch: isQuotaSearch,
+        lastText: isQuotaSearch ? promptText : undefined,
+      });
     } finally {
       setSending(false);
     }
   };
+
+  const handleTextareaKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleChatSubmit();
+    }
+  };
+
+  const lastUserPrompt = [...messages].reverse().find((m) => m.role === 'user')?.text;
 
   return (
     <>
@@ -337,7 +447,7 @@ export function CoachDrawer({
           ) : messages.length === 0 ? (
             <div className="space-y-4 py-6">
               <p className="text-sm text-[#8B949E] leading-relaxed">
-                Chat like Gemini for research, explanations, and live Google Search answers — or ask me to add, edit, complete, pause, or delete tasks, manage tags, switch tabs, and run competitions.
+                Ask anything like Gemini — coding, study notes, writing, images, or live Google Search — or tell me to add, edit, complete, pause, or delete tasks, manage tags, switch tabs, and run competitions.
               </p>
 
               <div className="space-y-2">
@@ -355,95 +465,152 @@ export function CoachDrawer({
               </div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex flex-col gap-1.5 ${
-                  msg.role === 'user' ? 'items-end' : 'items-start'
-                }`}
-              >
-                {msg.role === 'assistant' && msg.usedWebSearch && (
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6EE7B7]">
-                    <Globe className="w-3 h-3 shrink-0" />
-                    <span>Searched Google</span>
-                  </div>
-                )}
-
+            messages.map((msg, msgIdx) => {
+              const isLastAssistant =
+                msg.role === 'assistant' && msgIdx === messages.length - 1;
+              return (
                 <div
-                  className={`max-w-[92%] px-3.5 py-2.5 rounded-lg ${
-                    msg.role === 'user'
-                      ? 'bg-[#10B981]/15 border border-[#10B981]/30 text-[#E6EDF3] text-[13px] leading-relaxed whitespace-pre-wrap'
-                      : 'bg-[#0B0E11] border border-[#262D38] text-[#E6EDF3]'
+                  key={msg.id}
+                  className={`flex flex-col gap-1.5 ${
+                    msg.role === 'user' ? 'items-end' : 'items-start'
                   }`}
                 >
-                  {msg.role === 'assistant' ? (
-                    <MarkdownMessage text={msg.text} />
-                  ) : (
-                    msg.text
+                  {msg.role === 'assistant' && msg.usedWebSearch && (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6EE7B7]">
+                      <Globe className="w-3 h-3 shrink-0" />
+                      <span>Searched Google</span>
+                    </div>
                   )}
-                </div>
 
-                {msg.role === 'assistant' && Array.isArray(msg.actions) && msg.actions.length > 0 && (
-                  <div className="max-w-[92%] flex flex-wrap gap-1.5">
-                    {msg.actions.map((act, idx) => (
-                      <div
-                        key={`${msg.id}-act-${idx}`}
-                        title={act.detail || act.label}
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium ${
-                          act.status === 'done'
-                            ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#6EE7B7]'
-                            : act.status === 'confirm'
-                              ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#FCD34D]'
-                              : 'bg-[#EF4444]/10 border-[#EF4444]/30 text-[#FCA5A5]'
-                        }`}
-                      >
-                        {act.status === 'done' ? (
-                          <Check className="w-3 h-3 shrink-0" />
-                        ) : act.status === 'confirm' ? (
-                          <ShieldAlert className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <AlertCircle className="w-3 h-3 shrink-0" />
-                        )}
-                        <span className="truncate max-w-[260px]">{act.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {msg.role === 'assistant' && Array.isArray(msg.sources) && msg.sources.length > 0 && (
-                  <div className="max-w-[92%] flex flex-wrap gap-1.5 pt-0.5">
-                    {msg.sources.map((src, idx) =>
-                      isSafeHttpUrl(src.url) ? (
-                        <a
-                          key={`${msg.id}-src-${idx}`}
-                          href={src.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#13181F] border border-[#262D38] hover:border-[#10B981]/50 text-[11px] text-[#8B949E] hover:text-[#E6EDF3] transition-colors max-w-[260px]"
-                        >
-                          <Globe className="w-3 h-3 shrink-0 text-[#10B981]" />
-                          <span className="truncate">{src.title}</span>
-                          <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
-                        </a>
-                      ) : null,
+                  <div
+                    className={`max-w-[92%] px-3.5 py-2.5 rounded-lg ${
+                      msg.role === 'user'
+                        ? 'bg-[#10B981]/15 border border-[#10B981]/30 text-[#E6EDF3] text-[13px] leading-relaxed whitespace-pre-wrap'
+                        : 'bg-[#0B0E11] border border-[#262D38] text-[#E6EDF3]'
+                    }`}
+                  >
+                    {msg.role === 'assistant' ? (
+                      <MarkdownMessage text={msg.text} />
+                    ) : (
+                      msg.text
                     )}
                   </div>
-                )}
-              </div>
-            ))
+
+                  {msg.role === 'assistant' && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                        aria-label="Copy response"
+                        title="Copy response"
+                        className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] text-[#6E7681] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors cursor-pointer"
+                      >
+                        {copiedId === msg.id ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#10B981]" />
+                            <span className="text-[#6EE7B7]">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isLastAssistant && lastUserPrompt && !sending && (
+                        <button
+                          type="button"
+                          onClick={() => void handleChatSubmit(lastUserPrompt, false)}
+                          aria-label="Regenerate response"
+                          title="Regenerate response"
+                          className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] text-[#6E7681] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {msg.role === 'assistant' && Array.isArray(msg.actions) && msg.actions.length > 0 && (
+                    <div className="max-w-[92%] flex flex-wrap gap-1.5">
+                      {msg.actions.map((act, idx) => (
+                        <div
+                          key={`${msg.id}-act-${idx}`}
+                          title={act.detail || act.label}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium ${
+                            act.status === 'done'
+                              ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#6EE7B7]'
+                              : act.status === 'confirm'
+                                ? 'bg-[#F59E0B]/10 border-[#F59E0B]/30 text-[#FCD34D]'
+                                : 'bg-[#EF4444]/10 border-[#EF4444]/30 text-[#FCA5A5]'
+                          }`}
+                        >
+                          {act.status === 'done' ? (
+                            <Check className="w-3 h-3 shrink-0" />
+                          ) : act.status === 'confirm' ? (
+                            <ShieldAlert className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                          )}
+                          <span className="truncate max-w-[260px]">{act.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {msg.role === 'assistant' && Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                    <div className="max-w-[92%] flex flex-wrap gap-1.5 pt-0.5">
+                      {msg.sources.map((src, idx) =>
+                        isSafeHttpUrl(src.url) ? (
+                          <a
+                            key={`${msg.id}-src-${idx}`}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#13181F] border border-[#262D38] hover:border-[#10B981]/50 text-[11px] text-[#8B949E] hover:text-[#E6EDF3] transition-colors max-w-[260px]"
+                          >
+                            <Globe className="w-3 h-3 shrink-0 text-[#10B981]" />
+                            <span className="truncate">{src.title}</span>
+                            <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                          </a>
+                        ) : null,
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
 
           {sending && (
             <div className="flex items-center gap-2 text-xs text-[#8B949E]">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#10B981]" />
-              <span>{webSearch ? 'Searching Google…' : 'Thinking…'}</span>
+              <span>{webSearch ? 'Searching Google…' : 'Gemini is thinking…'}</span>
             </div>
           )}
 
           {chatError && (
-            <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5] leading-relaxed">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#EF4444]" />
-              <span>{chatError}</span>
+            <div className="px-3 py-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 space-y-2">
+              <div className="flex items-start gap-2 text-xs text-[#FCA5A5] leading-relaxed">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#EF4444]" />
+                <span>{chatError.message}</span>
+              </div>
+              {chatError.canRetryWithoutSearch && chatError.lastText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const retryPrompt = chatError.lastText!;
+                    setWebSearch(false);
+                    void handleChatSubmit(retryPrompt, false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[11px] font-medium text-[#E6EDF3] transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3 text-[#10B981]" />
+                  <span>Answer with Gemini instead</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -457,41 +624,92 @@ export function CoachDrawer({
           }}
           className="p-3.5 sm:p-4 border-t border-[#262D38] space-y-2.5 shrink-0"
         >
+          {attachment && (
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg bg-[#0B0E11] border border-[#262D38]">
+              <img
+                src={attachment.previewUrl}
+                alt={attachment.name}
+                className="w-9 h-9 rounded object-cover shrink-0 border border-[#262D38]"
+              />
+              <span className="text-xs text-[#E6EDF3] truncate flex-1">{attachment.name}</span>
+              <button
+                type="button"
+                onClick={() => setAttachment(null)}
+                aria-label="Remove attached image"
+                className="p-1 rounded text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setWebSearch((prev) => !prev)}
-              aria-pressed={webSearch}
-              title="Use live Google Search grounding for web answers and sources"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
-                webSearch
-                  ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#6EE7B7]'
-                  : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3]'
-              }`}
-            >
-              <Globe className="w-3 h-3 shrink-0" />
-              <span>Search web</span>
-            </button>
-            <span className="text-[11px] text-[#6E7681] truncate">
-              {webSearch ? 'Google Search grounded' : 'App actions + Gemini chat'}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWebSearch((prev) => !prev)}
+                aria-pressed={webSearch}
+                disabled={Boolean(attachment)}
+                title="Use live Google Search grounding for web answers and sources"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  webSearch
+                    ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#6EE7B7]'
+                    : 'bg-[#0B0E11] border-[#262D38] text-[#8B949E] hover:text-[#E6EDF3]'
+                }`}
+              >
+                <Globe className="w-3 h-3 shrink-0" />
+                <span>Search web</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={sending}
+                aria-label="Attach image"
+                title="Attach an image (PNG, JPEG, WebP up to 4 MB)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#262D38] bg-[#0B0E11] text-[11px] font-medium text-[#8B949E] hover:text-[#E6EDF3] transition-colors cursor-pointer disabled:opacity-45"
+              >
+                <ImagePlus className="w-3 h-3 shrink-0" />
+                <span>Image</span>
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handlePickImage}
+                className="hidden"
+              />
+            </div>
+
+            <span className="text-[11px] text-[#6E7681] truncate hidden sm:inline">
+              {attachment
+                ? 'Vision analysis ready'
+                : webSearch
+                  ? 'Google Search'
+                  : 'Shift+Enter newline'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <input
+          <div className="flex items-end gap-2">
+            <textarea
               ref={inputRef}
-              type="text"
+              rows={1}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={handleTextareaKeyDown}
               placeholder={
-                webSearch ? 'Search Google & ask Gemini…' : 'Ask Gemini or command the app…'
+                attachment
+                  ? 'Ask Gemini about this image…'
+                  : webSearch
+                    ? 'Search Google & ask Gemini…'
+                    : 'Ask Gemini anything or command the app…'
               }
               disabled={sending}
-              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-sm text-[#E6EDF3] placeholder:text-[#6E7681] disabled:opacity-60"
+              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-sm text-[#E6EDF3] placeholder:text-[#6E7681] disabled:opacity-60 resize-none leading-snug max-h-32 overflow-y-auto scrollbar-thin"
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || (!draft.trim() && !attachment)}
               aria-label="Send message"
               className="p-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed shrink-0"
             >

@@ -316,7 +316,10 @@ export function formatContextForPrompt(ctx: CoachContextPayload): string {
     .join('\n');
 }
 
-function formatErrorResponse(err: unknown): { status: number; message: string } {
+function formatErrorResponse(
+  err: unknown,
+  options?: { isWebSearch?: boolean },
+): { status: number; message: string; code?: string } {
   const rawMessage = err instanceof Error ? err.message : String(err);
   if (rawMessage.includes('GEMINI_API_KEY is not configured')) {
     return {
@@ -326,9 +329,23 @@ function formatErrorResponse(err: unknown): { status: number; message: string } 
     };
   }
   if (rawMessage.includes('429') || rawMessage.includes('RESOURCE_EXHAUSTED')) {
+    if (options?.isWebSearch) {
+      return {
+        status: 429,
+        code: 'SEARCH_QUOTA_EXCEEDED',
+        message:
+          'Google Search grounding hit a quota limit on the current API key. Enable billing/search quota on your key, or ask Gemini directly without web search.',
+      };
+    }
     return {
       status: 429,
       message: 'Gemini rate limit or quota reached. Please wait a moment and try again.',
+    };
+  }
+  if (rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')) {
+    return {
+      status: 503,
+      message: 'Gemini is temporarily busy. Please try again in a few seconds.',
     };
   }
   if (
@@ -482,21 +499,23 @@ interface GroundedSource {
 
 function shouldAutoUseWebSearch(text: string): boolean {
   const lower = text.toLowerCase();
-  const explicitSearch =
-    /\b(search google|google search|search the web|search online|look up online|find online|browse the web|check online|google\s+(?:for|about|who|what|when|where|how|why))\b/.test(
-      lower,
-    );
-  if (explicitSearch) return true;
-
-  const isAppCommand =
-    /\b(add|create|make|delete|remove|edit|update|rename|pause|archive|resume|complete|mark|toggle|check off|uncheck|switch to|open|go to|navigate|filter|compete|competition|leaderboard|invite|join|leave|backup|restore|export|import|reset demo|delete all|clear chat|tag|category|streak|habit|task)\b/.test(
-      lower,
-    );
-  if (isAppCommand) return false;
-
-  return /\b(latest|today'?s?\s+news|current|weather|price of|stock|score|who won|release date|version of|2025|2026|2027|trending|breaking|live)\b/.test(
+  return /\b(search google|google search|search the web|search online|look up online|find online|browse the web|check online|google\s+(?:for|about|who|what|when|where|how|why))\b/.test(
     lower,
   );
+}
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_IMAGE_BASE64_LEN = 5_600_000;
+
+function sanitizeImageInput(raw: unknown): { mimeType: string; data: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as { mimeType?: unknown; data?: unknown };
+  const mimeType = typeof candidate.mimeType === 'string' ? candidate.mimeType.trim().toLowerCase() : '';
+  const data = typeof candidate.data === 'string' ? candidate.data.trim() : '';
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) return null;
+  if (!data || data.length > MAX_IMAGE_BASE64_LEN) return null;
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(data)) return null;
+  return { mimeType, data: data.replace(/\s+/g, '') };
 }
 
 function extractUrlCitations(interaction: {
@@ -537,11 +556,13 @@ function extractUrlCitations(interaction: {
 }
 
 export async function runCoachChat(body: unknown): Promise<ApiResult> {
+  let useWebSearch = false;
   try {
     const payload = (body && typeof body === 'object' ? body : {}) as {
       messages?: ChatMessageInput[];
       context?: CoachContextPayload;
       webSearch?: boolean;
+      image?: unknown;
     };
 
     const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
@@ -556,8 +577,10 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       .slice(-20)
       .map((m) => ({ role: m.role, text: sanitizeString(m.text, 2000) }));
 
-    if (sanitizedMessages.length === 0) {
-      return { status: 400, json: { error: 'Please include at least one message.' } };
+    const attachedImage = sanitizeImageInput(payload.image);
+
+    if (sanitizedMessages.length === 0 && !attachedImage) {
+      return { status: 400, json: { error: 'Please include a message or image.' } };
     }
 
     const contextText = isValidContext(payload.context)
@@ -569,10 +592,11 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
       .join('\n\n');
 
-    const latestUserMessage = sanitizedMessages[sanitizedMessages.length - 1];
-    const useWebSearch =
+    const latestUserText =
+      sanitizedMessages[sanitizedMessages.length - 1]?.text || 'Describe and analyze this image.';
+    useWebSearch =
       payload.webSearch === true ||
-      (payload.webSearch !== false && shouldAutoUseWebSearch(latestUserMessage.text));
+      (payload.webSearch !== false && !attachedImage && shouldAutoUseWebSearch(latestUserText));
 
     const ai = getGeminiClient();
 
@@ -585,15 +609,15 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       if (transcript) {
         searchInputParts.push('', 'Recent Conversation:', transcript);
       }
-      searchInputParts.push('', 'User Message:', latestUserMessage.text);
+      searchInputParts.push('', 'User Message:', latestUserText);
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         system_instruction: [
           'You are Gemini inside Progress Tracker — a helpful, accurate, conversational AI assistant with live Google Search access.',
           'Answer general knowledge, research, coding, study, health, current events, and productivity questions clearly and directly like Gemini.',
           'Use Google Search whenever facts could be recent, time-sensitive, or benefit from verification.',
-          'Format answers cleanly with short paragraphs or concise bullets when helpful. Keep responses practical and crisp.',
+          'Format answers cleanly with Markdown headings, short paragraphs, code blocks, or concise bullets when helpful.',
           'If the user asks to modify tasks, tags, competitions, or app settings while Web Search mode is active, remind them to toggle Web Search off so you can run website actions directly.',
         ].join('\n'),
         input: searchInputParts.join('\n'),
@@ -626,22 +650,38 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
     if (transcript) {
       inputParts.push('', 'Recent Conversation:', transcript);
     }
-    inputParts.push('', 'Latest User Request:', latestUserMessage.text);
+    inputParts.push('', 'Latest User Request:', latestUserText);
+    const promptText = inputParts.join('\n');
+
+    const interactionInput = attachedImage
+      ? [
+          {
+            type: 'image' as const,
+            mime_type: attachedImage.mimeType,
+            data: attachedImage.data,
+          },
+          {
+            type: 'text' as const,
+            text: promptText,
+          },
+        ]
+      : promptText;
 
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
       system_instruction: [
         'You are Gemini inside Progress Tracker — a smart, conversational, full-permission AI assistant inside a daily task, calendar, streak, and friend-competition web app.',
-        'You can both answer ANY general question clearly like Gemini AND execute website actions via the `actions` JSON array whenever the user asks you to do something inside the app (adding/editing/deleting/pausing/resuming/completing tasks, managing category tags, switching tabs or dates, filtering tasks, creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, or clearing chat).',
+        'Answer ANY general question (coding, math, study, writing, image analysis, productivity, health, everyday questions) thoroughly and clearly in clean Markdown just like Gemini.',
+        'When the user asks you to do something inside the app (adding/editing/deleting/pausing/resuming/completing tasks, managing category tags, switching tabs or dates, filtering tasks, creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, or clearing chat), execute it via the `actions` JSON array.',
         'Rules:',
-        '1. For questions, explanations, brainstorming, or advice only, return `actions: []` and give a genuinely helpful, clear answer.',
+        '1. For general questions, explanations, coding, brainstorming, image analysis, or advice only, return `actions: []` and give a rich, genuinely helpful Gemini-quality answer (using Markdown formatting like bold, bullets, numbered steps, and fenced code blocks where appropriate).',
         '2. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
         '3. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one.',
         '4. You may combine multiple actions in one turn (e.g., add 3 tasks, mark one done, navigate to Calendar).',
         '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation prompt before running it. Mention that briefly in `reply`.',
-        '6. Keep `reply` crisp, friendly, and grounded strictly in the snapshot when referencing app stats (never invent metrics).',
+        '6. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
       ].join('\n'),
-      input: inputParts.join('\n'),
+      input: interactionInput,
       generation_config: { thinking_level: 'minimal' },
       response_format: {
         type: 'text',
@@ -665,8 +705,8 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       json: { reply, actions: actions.map(normalizeAction), sources: [], usedWebSearch: false },
     };
   } catch (err) {
-    const { status, message } = formatErrorResponse(err);
-    return { status, json: { error: message } };
+    const { status, message, code } = formatErrorResponse(err, { isWebSearch: useWebSearch });
+    return { status, json: { error: message, ...(code ? { code } : {}) } };
   }
 }
 
@@ -683,7 +723,8 @@ export async function runCoachAnalyze(body: unknown): Promise<ApiResult> {
     const ai = getGeminiClient();
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
+      model: 'gemini-3.5-flash-lite',
+      generation_config: { thinking_level: 'minimal' },
       system_instruction:
         "You are a pragmatic habit strategist analyzing a user's Progress Tracker streak snapshot. Be specific, honest, and concise. Only reference real task IDs present in the snapshot when suggesting task tweaks. Never invent metrics.",
       input: `Analyze this daily habit tracker snapshot and return structured coaching insights plus up to 3 concrete task tweaks (only if helpful):\n\n${contextText}`,

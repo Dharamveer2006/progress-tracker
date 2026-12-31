@@ -118,6 +118,7 @@ import { StreakCard } from './components/StreakCard';
 import { TaskModal } from './components/TaskModal';
 import type { TaskDraft } from './components/TaskModal';
 import { CoachDrawer } from './components/CoachDrawer';
+import type { CoachSendOptions } from './components/CoachDrawer';
 import { AnalyticsView } from './components/AnalyticsView';
 import { CalendarView } from './components/CalendarView';
 import { DataView } from './components/DataView';
@@ -1275,7 +1276,7 @@ export default function App() {
 
   // AI Assistant with Google Search grounding + full website permissions
   const handleSendCoachMessage = useCallback(
-    async (text: string, options?: { webSearch?: boolean }) => {
+    async (text: string, options?: CoachSendOptions) => {
       const userMessage: CoachMessage = {
         id: makeId('msg'),
         role: 'user',
@@ -1343,6 +1344,7 @@ export default function App() {
         sources?: CoachSource[];
         usedWebSearch?: boolean;
         error?: string;
+        code?: string;
       } = {};
       try {
         const res = await fetch('/api/coach/chat', {
@@ -1352,6 +1354,7 @@ export default function App() {
             messages: optimisticThread.map((m) => ({ role: m.role, text: m.text })),
             context,
             ...(options?.webSearch !== undefined ? { webSearch: options.webSearch } : {}),
+            ...(options?.image ? { image: options.image } : {}),
           }),
         });
         data = (await res.json().catch(() => ({}))) as {
@@ -1360,13 +1363,16 @@ export default function App() {
           sources?: CoachSource[];
           usedWebSearch?: boolean;
           error?: string;
+          code?: string;
         };
         if (!res.ok || !data.reply) {
           const fallbackMsg =
             res.status === 404
               ? 'AI endpoint (/api/coach/chat) was not found. Redeploy on Vercel with the api/ folder and GEMINI_API_KEY set.'
               : `Unable to get response from Gemini Assistant (HTTP ${res.status}).`;
-          throw new Error(data.error || fallbackMsg);
+          const errObj = new Error(data.error || fallbackMsg) as Error & { code?: string };
+          if (data.code) errObj.code = data.code;
+          throw errObj;
         }
       } catch (err) {
         setCoachMessages(coachMessages);
