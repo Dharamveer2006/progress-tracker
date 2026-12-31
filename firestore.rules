@@ -23,6 +23,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0
+        && request.auth.token.email.lower() == 'dharamveersharma8809@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string
         && id.size() >= 1
@@ -265,10 +272,10 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Private user profiles (owner-only PII isolation)
+    // Private user profiles (owner-only PII isolation, read-only oversight for verified admin)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isVerifiedOwner(userId);
-      allow list: if false;
+      allow get: if isValidId(userId) && (isVerifiedOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isValidId(userId)
         && isVerifiedOwner(userId)
@@ -286,15 +293,17 @@ service cloud.firestore {
 
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
 
-      // User-scoped cloud backup snapshots
+      // User-scoped cloud backup snapshots (owner writes; verified admin read-only oversight)
       match /backups/{backupId} {
         allow get: if isValidId(userId)
           && isValidId(backupId)
-          && isVerifiedOwner(userId);
+          && (isVerifiedOwner(userId) || isAdmin());
 
         allow list: if isValidId(userId)
-          && isVerifiedOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && (
+            isAdmin()
+            || (isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid)
+          );
 
         allow create: if isValidId(userId)
           && isValidId(backupId)
@@ -327,15 +336,17 @@ service cloud.firestore {
           && isVerifiedOwner(userId);
       }
 
-      // User-scoped Gemini habit coach conversation threads
+      // User-scoped Gemini habit coach conversation threads (owner writes; verified admin read-only oversight)
       match /coach/{threadId} {
         allow get: if isValidId(userId)
           && isValidId(threadId)
-          && isVerifiedOwner(userId);
+          && (isVerifiedOwner(userId) || isAdmin());
 
         allow list: if isValidId(userId)
-          && isVerifiedOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && (
+            isAdmin()
+            || (isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid)
+          );
 
         allow create: if isValidId(userId)
           && isValidId(threadId)

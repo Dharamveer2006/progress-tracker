@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" role="img" aria-label="Analytics Charts Visual Preview">
+  <defs>
+    <linearGradient id="canvasBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0E11"/>
+      <stop offset="100%" stop-color="#10151D"/>
+    </linearGradient>
+    <linearGradient id="areaFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect width="1120" height="500" rx="20" fill="url(#canvasBg)" stroke="#262D38" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="36" y="42" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="20" font-weight="700">Analytics → Charts Overview</text>
+  <text x="36" y="64" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">6 interactive graphs powered by your real check-ins (illustrative layout preview)</text>
+
+  <!-- Card 1: Progress Momentum (Area Chart) -->
+  <g transform="translate(36, 84)">
+    <rect width="510" height="186" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">1. Progress Momentum</text>
+    <text x="490" y="28" text-anchor="end" fill="#6EE7B7" font-family="monospace" font-size="12">Daily % trend</text>
+    <!-- Gridlines -->
+    <line x1="24" y1="60" x2="486" y2="60" stroke="#262D38" stroke-dasharray="3 3"/>
+    <line x1="24" y1="100" x2="486" y2="100" stroke="#262D38" stroke-dasharray="3 3"/>
+    <line x1="24" y1="140" x2="486" y2="140" stroke="#262D38" stroke-dasharray="3 3"/>
+    <!-- Area -->
+    <path d="M24,132 L76,118 L128,125 L180,98 L232,106 L284,82 L336,74 L388,88 L440,62 L486,54 L486,162 L24,162 Z" fill="url(#areaFill)"/>
+    <path d="M24,132 L76,118 L128,125 L180,98 L232,106 L284,82 L336,74 L388,88 L440,62 L486,54" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Highlight Dots -->
+    <circle cx="180" cy="98" r="4" fill="#10B981"/>
+    <circle cx="336" cy="74" r="4" fill="#10B981"/>
+    <circle cx="486" cy="54" r="5" fill="#6EE7B7"/>
+    <text x="24" y="176" fill="#6E7681" font-family="Inter, sans-serif" font-size="10">Day 1</text>
+    <text x="255" y="176" text-anchor="middle" fill="#6E7681" font-family="Inter, sans-serif" font-size="10">Day 15</text>
+    <text x="486" y="176" text-anchor="end" fill="#6E7681" font-family="Inter, sans-serif" font-size="10">Today</text>
+  </g>
+
+  <!-- Card 2: Progress by Skill (Bar Chart) -->
+  <g transform="translate(566, 84)">
+    <rect width="268" height="186" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="18" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">2. By Skill &amp; Category</text>
+    <!-- Horizontal bars -->
+    <text x="18" y="64" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Coding</text>
+    <rect x="82" y="54" width="160" height="12" rx="6" fill="#0B0E11"/>
+    <rect x="82" y="54" width="144" height="12" rx="6" fill="#10B981"/>
+
+    <text x="18" y="92" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Academics</text>
+    <rect x="82" y="82" width="160" height="12" rx="6" fill="#0B0E11"/>
+    <rect x="82" y="82" width="128" height="12" rx="6" fill="#38BDF8"/>
+
+    <text x="18" y="120" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Focus</text>
+    <rect x="82" y="110" width="160" height="12" rx="6" fill="#0B0E11"/>
+    <rect x="82" y="110" width="112" height="12" rx="6" fill="#A78BFA"/>
+
+    <text x="18" y="148" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Health</text>
+    <rect x="82" y="138" width="160" height="12" rx="6" fill="#0B0E11"/>
+    <rect x="82" y="138" width="134" height="12" rx="6" fill="#F59E0B"/>
+
+    <text x="18" y="176" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Personal</text>
+    <rect x="82" y="166" width="160" height="12" rx="6" fill="#0B0E11"/>
+    <rect x="82" y="166" width="98" height="12" rx="6" fill="#F43F5E"/>
+  </g>
+
+  <!-- Card 3: Effort Distribution (Donut Chart) -->
+  <g transform="translate(854, 84)">
+    <rect width="230" height="186" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="18" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">3. Effort Share</text>
+    <g transform="translate(115, 108)">
+      <circle r="48" fill="none" stroke="#10B981" stroke-width="18" stroke-dasharray="95 207" stroke-dashoffset="0"/>
+      <circle r="48" fill="none" stroke="#38BDF8" stroke-width="18" stroke-dasharray="70 232" stroke-dashoffset="-95"/>
+      <circle r="48" fill="none" stroke="#A78BFA" stroke-width="18" stroke-dasharray="55 247" stroke-dashoffset="-165"/>
+      <circle r="48" fill="none" stroke="#F59E0B" stroke-width="18" stroke-dasharray="48 254" stroke-dashoffset="-220"/>
+      <circle r="48" fill="none" stroke="#F43F5E" stroke-width="18" stroke-dasharray="34 268" stroke-dashoffset="-268"/>
+      <text y="5" text-anchor="middle" fill="#E6EDF3" font-family="Inter, sans-serif" font-size="13" font-weight="700">Skills</text>
+    </g>
+    <text x="115" y="175" text-anchor="middle" fill="#6E7681" font-family="Inter, sans-serif" font-size="11">Check-ins by category</text>
+  </g>
+
+  <!-- Card 4: Skill Balance Radar -->
+  <g transform="translate(36, 288)">
+    <rect width="300" height="184" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">4. Skill Balance Radar</text>
+    <g transform="translate(150, 108)">
+      <!-- Pentagons -->
+      <polygon points="0,-54 51,-17 32,44 -32,44 -51,-17" fill="none" stroke="#262D38" stroke-width="1.2"/>
+      <polygon points="0,-36 34,-11 21,29 -21,29 -34,-11" fill="none" stroke="#262D38" stroke-width="1"/>
+      <polygon points="0,-18 17,-6 11,15 -11,15 -17,-6" fill="none" stroke="#262D38" stroke-width="1"/>
+      <!-- Data polygon -->
+      <polygon points="0,-46 42,-14 25,33 -20,27 -39,-12" fill="#10B981" fill-opacity="0.28" stroke="#10B981" stroke-width="2.2"/>
+      <circle cx="0" cy="-46" r="3.5" fill="#6EE7B7"/>
+      <circle cx="42" cy="-14" r="3.5" fill="#6EE7B7"/>
+      <circle cx="25" cy="33" r="3.5" fill="#6EE7B7"/>
+      <circle cx="-20" cy="27" r="3.5" fill="#6EE7B7"/>
+      <circle cx="-39" cy="-12" r="3.5" fill="#6EE7B7"/>
+      <text x="0" y="-62" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Coding</text>
+      <text x="66" y="-12" text-anchor="start" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Health</text>
+      <text x="38" y="56" text-anchor="start" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Focus</text>
+      <text x="-38" y="56" text-anchor="end" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Personal</text>
+      <text x="-58" y="-12" text-anchor="end" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Study</text>
+    </g>
+  </g>
+
+  <!-- Card 5: Day-of-Week Rhythm -->
+  <g transform="translate(356, 288)">
+    <rect width="354" height="184" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">5. Day-of-Week Rhythm</text>
+    <text x="334" y="28" text-anchor="end" fill="#8B949E" font-family="Inter, sans-serif" font-size="11">Best &amp; dip days</text>
+    <!-- 7 Vertical Bars -->
+    <g transform="translate(28, 152)">
+      <rect x="0" y="-58" width="28" height="58" rx="6" fill="#38BDF8" opacity="0.8"/>
+      <text x="14" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Sun</text>
+
+      <rect x="44" y="-82" width="28" height="82" rx="6" fill="#10B981"/>
+      <text x="58" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Mon</text>
+
+      <rect x="88" y="-92" width="28" height="92" rx="6" fill="#10B981"/>
+      <text x="102" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Tue</text>
+
+      <rect x="132" y="-76" width="28" height="76" rx="6" fill="#10B981" opacity="0.9"/>
+      <text x="146" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Wed</text>
+
+      <rect x="176" y="-88" width="28" height="88" rx="6" fill="#10B981"/>
+      <text x="190" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Thu</text>
+
+      <rect x="220" y="-68" width="28" height="68" rx="6" fill="#38BDF8" opacity="0.85"/>
+      <text x="234" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Fri</text>
+
+      <rect x="264" y="-52" width="28" height="52" rx="6" fill="#A78BFA" opacity="0.85"/>
+      <text x="278" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Sat</text>
+    </g>
+  </g>
+
+  <!-- Card 6: Task Streak Comparison -->
+  <g transform="translate(730, 288)">
+    <rect width="354" height="184" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <text x="20" y="28" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">6. Current vs. Best Streak</text>
+    <!-- Legend -->
+    <rect x="218" y="42" width="10" height="10" rx="2" fill="#10B981"/>
+    <text x="233" y="51" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Current</text>
+    <rect x="282" y="42" width="10" height="10" rx="2" fill="#38BDF8"/>
+    <text x="297" y="51" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Best</text>
+    <!-- Paired bars -->
+    <g transform="translate(24, 152)">
+      <rect x="10" y="-64" width="18" height="64" rx="4" fill="#10B981"/>
+      <rect x="32" y="-84" width="18" height="84" rx="4" fill="#38BDF8" opacity="0.8"/>
+      <text x="30" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">DSA</text>
+
+      <rect x="86" y="-50" width="18" height="50" rx="4" fill="#10B981"/>
+      <rect x="108" y="-74" width="18" height="74" rx="4" fill="#38BDF8" opacity="0.8"/>
+      <text x="106" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Read</text>
+
+      <rect x="162" y="-70" width="18" height="70" rx="4" fill="#10B981"/>
+      <rect x="184" y="-70" width="18" height="70" rx="4" fill="#38BDF8" opacity="0.8"/>
+      <text x="182" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Gym</text>
+
+      <rect x="238" y="-38" width="18" height="38" rx="4" fill="#10B981"/>
+      <rect x="260" y="-60" width="18" height="60" rx="4" fill="#38BDF8" opacity="0.8"/>
+      <text x="258" y="16" text-anchor="middle" fill="#8B949E" font-family="Inter, sans-serif" font-size="10">Focus</text>
+    </g>
+  </g>
+</svg>

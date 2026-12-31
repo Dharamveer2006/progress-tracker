@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="How Progress Tracker Works">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0E11"/>
+      <stop offset="100%" stop-color="#0F1720"/>
+    </linearGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="35%" stop-color="#38BDF8"/>
+      <stop offset="70%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1120" height="420" rx="20" fill="url(#bgGrad)" stroke="#262D38" stroke-width="2"/>
+
+  <!-- Top Header -->
+  <text x="560" y="52" text-anchor="middle" fill="#E6EDF3" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">How Progress Tracker Works — 6 Simple Steps</text>
+  <text x="560" y="78" text-anchor="middle" fill="#8B949E" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="14">From signing in to building streaks, seeing colorful graphs, exporting date-by-date reports, and managing users.</text>
+
+  <!-- Connector Rail Top Row -->
+  <line x1="185" y1="182" x2="935" y2="182" stroke="url(#accentLine)" stroke-width="3" stroke-dasharray="6 6" opacity="0.55"/>
+
+  <!-- Step 1 -->
+  <g transform="translate(48, 108)">
+    <rect width="318" height="128" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#10B981"/>
+    <circle cx="34" cy="38" r="18" fill="#10B981" fill-opacity="0.18" stroke="#10B981" stroke-width="1.5"/>
+    <text x="34" y="43" text-anchor="middle" fill="#6EE7B7" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">1</text>
+    <text x="64" y="43" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">Sign In Privately</text>
+    <text x="20" y="76" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Google, GitHub, Microsoft, or Email.</text>
+    <text x="20" y="98" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Starts clean &amp; empty — only you see your</text>
+    <text x="20" y="116" fill="#6EE7B7" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">personal workspace.</text>
+  </g>
+
+  <!-- Arrow 1->2 -->
+  <polygon points="376,172 390,165 390,179" fill="#38BDF8" transform="rotate(180 383 172)"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(401, 108)">
+    <rect width="318" height="128" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#38BDF8"/>
+    <circle cx="34" cy="38" r="18" fill="#38BDF8" fill-opacity="0.18" stroke="#38BDF8" stroke-width="1.5"/>
+    <text x="34" y="43" text-anchor="middle" fill="#7DD3FC" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">2</text>
+    <text x="64" y="43" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">Create Any Task</text>
+    <text x="20" y="76" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Pick Daily, Custom days, or Pick date</text>
+    <text x="20" y="98" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">for one-time goals on any past or future day.</text>
+    <text x="20" y="116" fill="#7DD3FC" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">Color-coded by skill &amp; category.</text>
+  </g>
+
+  <!-- Arrow 2->3 -->
+  <polygon points="729,172 743,165 743,179" fill="#A78BFA" transform="rotate(180 736 172)"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(754, 108)">
+    <rect width="318" height="128" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#A78BFA"/>
+    <circle cx="34" cy="38" r="18" fill="#A78BFA" fill-opacity="0.18" stroke="#A78BFA" stroke-width="1.5"/>
+    <text x="34" y="43" text-anchor="middle" fill="#C4B5FD" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">3</text>
+    <text x="64" y="43" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">Check Off Daily</text>
+    <text x="20" y="76" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Tap tasks done on Today or Calendar.</text>
+    <text x="20" y="98" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Fill missed days or preview upcoming</text>
+    <text x="20" y="116" fill="#C4B5FD" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">tasks with automatic cloud saves.</text>
+  </g>
+
+  <!-- Vertical Flow Line Down -->
+  <path d="M 913 236 L 913 252 L 207 252 L 207 266" fill="none" stroke="url(#accentLine)" stroke-width="2" stroke-dasharray="5 5" opacity="0.5"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(48, 266)">
+    <rect width="318" height="122" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#F59E0B"/>
+    <circle cx="34" cy="36" r="18" fill="#F59E0B" fill-opacity="0.18" stroke="#F59E0B" stroke-width="1.5"/>
+    <text x="34" y="41" text-anchor="middle" fill="#FCD34D" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">4</text>
+    <text x="64" y="41" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">See Colorful Graphs</text>
+    <text x="20" y="72" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">6 live charts, 16-week heatmap, streaks</text>
+    <text x="20" y="94" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">and weekly summary update instantly.</text>
+  </g>
+
+  <!-- Arrow 4->5 -->
+  <polygon points="376,327 390,320 390,334" fill="#F43F5E" transform="rotate(180 383 327)"/>
+
+  <!-- Step 5 -->
+  <g transform="translate(401, 266)">
+    <rect width="318" height="122" rx="14" fill="#13181F" stroke="#262D38" stroke-width="1.5"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#F43F5E"/>
+    <circle cx="34" cy="36" r="18" fill="#F43F5E" fill-opacity="0.18" stroke="#F43F5E" stroke-width="1.5"/>
+    <text x="34" y="41" text-anchor="middle" fill="#FDA4AF" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">5</text>
+    <text x="64" y="41" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">Compete &amp; Export</text>
+    <text x="20" y="72" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Invite friends via Gmail or link code.</text>
+    <text x="20" y="94" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Export date-by-date PDF, Excel, CSV, JSON.</text>
+  </g>
+
+  <!-- Arrow 5->6 -->
+  <polygon points="729,327 743,320 743,334" fill="#10B981" transform="rotate(180 736 327)"/>
+
+  <!-- Step 6 -->
+  <g transform="translate(754, 266)">
+    <rect width="318" height="122" rx="14" fill="#13181F" stroke="#10B981" stroke-width="1.5" stroke-opacity="0.7"/>
+    <rect x="0" y="0" width="318" height="4" rx="2" fill="#10B981"/>
+    <circle cx="34" cy="36" r="18" fill="#10B981" fill-opacity="0.2" stroke="#10B981" stroke-width="1.5"/>
+    <text x="34" y="41" text-anchor="middle" fill="#6EE7B7" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="700">6</text>
+    <text x="64" y="41" fill="#E6EDF3" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700">Ask Stride AI</text>
+    <text x="20" y="72" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Control the whole app in one sentence.</text>
+    <text x="20" y="94" fill="#8B949E" font-family="Inter, system-ui, sans-serif" font-size="13">Admins also view all users in Admin tab.</text>
+  </g>
+</svg>

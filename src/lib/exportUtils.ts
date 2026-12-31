@@ -2,13 +2,14 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import type { AppSnapshot, CategoryTag, Task } from '../types';
+import { DAY_LABELS_SHORT } from '../types';
 import {
   computeOverallAnalytics,
   formatFrequencyLabel,
   getDayCompletionSummary,
   isTaskScheduledOnDate,
 } from './streaks';
-import { listDateRange, shiftDateKey } from './date';
+import { getDayOfWeek, listDateRange, shiftDateKey } from './date';
 import { resolveCategoryColor } from './categories';
 
 export interface ExportMeta {
@@ -45,11 +46,28 @@ export interface TaskExportRow {
 
 export interface DailyExportRow {
   date: string;
+  dayOfWeek: string;
   completed: number;
   scheduled: number;
+  missed: number;
   ratePct: number;
   status: string;
   completedTasks: string;
+  pendingTasks: string;
+}
+
+export type DateTaskStatus = 'Completed' | 'Missed' | 'Upcoming' | 'Completed (extra)';
+
+export interface DateTaskExportRow {
+  date: string;
+  dayOfWeek: string;
+  taskId: string;
+  taskTitle: string;
+  category: string;
+  schedule: string;
+  target: string;
+  status: DateTaskStatus;
+  notes: string;
 }
 
 export interface ExportDataset {
@@ -65,6 +83,15 @@ export interface ExportDataset {
   tasks: TaskExportRow[];
   categories: CategoryExportRow[];
   dailyRows: DailyExportRow[];
+  dateTaskRows: DateTaskExportRow[];
+}
+
+export type CsvExportMode = 'date-by-date' | 'daily-summary';
+
+const PDF_DATE_TASK_ROW_LIMIT = 1500;
+
+function getDayOfWeekLabel(dateKey: string): string {
+  return DAY_LABELS_SHORT[getDayOfWeek(dateKey)] ?? '';
 }
 
 export function getDefaultExportBounds(
@@ -125,8 +152,10 @@ export function buildExportDataset(
   const fullAnalytics = computeOverallAnalytics(selectedTasks, snapshot.completions, meta.todayKey, 16);
 
   const perTaskCounts = new Map<string, { completed: number; scheduled: number }>();
+  const scheduleLabelByTask = new Map<string, string>();
   for (const t of selectedTasks) {
     perTaskCounts.set(t.id, { completed: 0, scheduled: 0 });
+    scheduleLabelByTask.set(t.id, formatFrequencyLabel(t));
   }
 
   let totalCompleted = 0;
@@ -134,8 +163,11 @@ export function buildExportDataset(
   let activeDays = 0;
   let perfectDays = 0;
   const dailyRows: DailyExportRow[] = [];
+  const dateTaskRows: DateTaskExportRow[] = [];
 
   for (const dateKey of dateKeys) {
+    const dayOfWeek = getDayOfWeekLabel(dateKey);
+    const isFuture = dateKey > meta.todayKey;
     const summary = getDayCompletionSummary(selectedTasks, filteredCompletions, dateKey);
     totalCompleted += summary.completed;
     totalScheduled += summary.total;
@@ -144,35 +176,69 @@ export function buildExportDataset(
 
     const doneMap = filteredCompletions[dateKey] || {};
     const completedNames: string[] = [];
+    const pendingNames: string[] = [];
 
     for (const t of selectedTasks) {
       const bucket = perTaskCounts.get(t.id);
       if (!bucket) continue;
       const isDone = Boolean(doneMap[t.id]);
+      const isScheduled = !t.archived && isTaskScheduledOnDate(t, dateKey);
+
       if (isDone) {
         bucket.completed += 1;
         completedNames.push(t.title);
       }
-      if (!t.archived && isTaskScheduledOnDate(t, dateKey)) {
+      if (isScheduled) {
         bucket.scheduled += 1;
+        if (!isDone) {
+          pendingNames.push(t.title);
+        }
+      }
+
+      if (isScheduled || isDone) {
+        const status: DateTaskStatus = isDone
+          ? isScheduled
+            ? 'Completed'
+            : 'Completed (extra)'
+          : isFuture
+            ? 'Upcoming'
+            : 'Missed';
+
+        dateTaskRows.push({
+          date: dateKey,
+          dayOfWeek,
+          taskId: t.id,
+          taskTitle: t.archived ? `${t.title} (Paused)` : t.title,
+          category: t.category,
+          schedule: scheduleLabelByTask.get(t.id) ?? '',
+          target: t.target || '',
+          status,
+          notes: t.notes || '',
+        });
       }
     }
 
     const ratePct = summary.total > 0 ? Math.round((summary.completed / summary.total) * 100) : 0;
+    const missed = Math.max(0, summary.total - summary.completed);
     dailyRows.push({
       date: dateKey,
+      dayOfWeek,
       completed: summary.completed,
       scheduled: summary.total,
+      missed,
       ratePct,
       status:
         summary.total === 0
           ? 'Rest day'
           : summary.isPerfect
             ? 'Perfect'
-            : summary.completed > 0
-              ? 'Partial'
-              : 'Missed',
+            : isFuture
+              ? 'Upcoming'
+              : summary.completed > 0
+                ? 'Partial'
+                : 'Missed',
       completedTasks: completedNames.join('; '),
+      pendingTasks: pendingNames.join('; '),
     });
   }
 
@@ -185,7 +251,7 @@ export function buildExportDataset(
       id: t.id,
       title: t.title,
       category: t.category,
-      schedule: formatFrequencyLabel(t),
+      schedule: scheduleLabelByTask.get(t.id) ?? formatFrequencyLabel(t),
       target: t.target || '',
       notes: t.notes || '',
       archived: t.archived,
@@ -235,6 +301,7 @@ export function buildExportDataset(
     tasks,
     categories: categoryRows,
     dailyRows,
+    dateTaskRows,
   };
 }
 
@@ -249,8 +316,8 @@ function triggerDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function makeFilename(fromDate: string, toDate: string, ext: string): string {
-  return `progress-tracker_${fromDate}_to_${toDate}.${ext}`;
+function makeFilename(fromDate: string, toDate: string, ext: string, suffix = ''): string {
+  return `progress-tracker_${fromDate}_to_${toDate}${suffix}.${ext}`;
 }
 
 export function exportDatasetAsJson(dataset: ExportDataset): string {
@@ -268,23 +335,61 @@ function escapeCsvCell(value: string | number): string {
   return str;
 }
 
-export function exportDatasetAsCsv(dataset: ExportDataset): string {
-  const filename = makeFilename(dataset.fromDate, dataset.toDate, 'csv');
-  const lines: string[] = [
-    ['Date', 'Completed', 'Scheduled', 'Completion Rate (%)', 'Status', 'Completed Tasks'].join(','),
-    ...dataset.dailyRows.map((row) =>
-      [
-        row.date,
-        row.completed,
-        row.scheduled,
-        row.ratePct,
-        row.status,
-        row.completedTasks,
-      ]
-        .map(escapeCsvCell)
-        .join(','),
-    ),
-  ];
+export function exportDatasetAsCsv(
+  dataset: ExportDataset,
+  mode: CsvExportMode = 'date-by-date',
+): string {
+  const suffix = mode === 'date-by-date' ? '_date-by-date' : '_daily-summary';
+  const filename = makeFilename(dataset.fromDate, dataset.toDate, 'csv', suffix);
+
+  const lines: string[] =
+    mode === 'date-by-date'
+      ? [
+          ['Date', 'Day', 'Task', 'Category', 'Schedule', 'Target', 'Status', 'Notes'].join(','),
+          ...dataset.dateTaskRows.map((row) =>
+            [
+              row.date,
+              row.dayOfWeek,
+              row.taskTitle,
+              row.category,
+              row.schedule,
+              row.target,
+              row.status,
+              row.notes,
+            ]
+              .map(escapeCsvCell)
+              .join(','),
+          ),
+        ]
+      : [
+          [
+            'Date',
+            'Day',
+            'Completed',
+            'Scheduled',
+            'Missed',
+            'Completion Rate (%)',
+            'Status',
+            'Completed Tasks',
+            'Missed / Pending Tasks',
+          ].join(','),
+          ...dataset.dailyRows.map((row) =>
+            [
+              row.date,
+              row.dayOfWeek,
+              row.completed,
+              row.scheduled,
+              row.missed,
+              row.ratePct,
+              row.status,
+              row.completedTasks,
+              row.pendingTasks,
+            ]
+              .map(escapeCsvCell)
+              .join(','),
+          ),
+        ];
+
   triggerDownload(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), filename);
   return filename;
 }
@@ -300,6 +405,7 @@ export function exportDatasetAsExcel(dataset: ExportDataset, userEmail?: string 
     { Metric: 'Days in Range', Value: dataset.daysCount },
     { Metric: 'Active Days', Value: dataset.activeDays },
     { Metric: 'Perfect Days', Value: dataset.perfectDays },
+    { Metric: 'Date-by-Date Task Entries', Value: dataset.dateTaskRows.length },
     { Metric: 'Total Tasks Included', Value: dataset.tasks.length },
     { Metric: 'Total Check-Ins', Value: dataset.totalCompleted },
     { Metric: 'Total Scheduled', Value: dataset.totalScheduled },
@@ -307,6 +413,69 @@ export function exportDatasetAsExcel(dataset: ExportDataset, userEmail?: string 
   ]);
   summarySheet['!cols'] = [{ wch: 28 }, { wch: 36 }];
   XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
+
+  const dateByDateSheet = XLSX.utils.json_to_sheet(
+    dataset.dateTaskRows.length > 0
+      ? dataset.dateTaskRows.map((r) => ({
+          Date: r.date,
+          Day: r.dayOfWeek,
+          Task: r.taskTitle,
+          Category: r.category,
+          Schedule: r.schedule,
+          Target: r.target,
+          Status: r.status,
+          Notes: r.notes,
+        }))
+      : [
+          {
+            Date: dataset.fromDate,
+            Day: getDayOfWeekLabel(dataset.fromDate),
+            Task: 'No scheduled or completed tasks in selected range',
+            Category: '',
+            Schedule: '',
+            Target: '',
+            Status: '',
+            Notes: '',
+          },
+        ],
+  );
+  dateByDateSheet['!cols'] = [
+    { wch: 13 },
+    { wch: 6 },
+    { wch: 30 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 32 },
+  ];
+  XLSX.utils.book_append_sheet(wb, dateByDateSheet, 'Date-by-Date');
+
+  const dailySheet = XLSX.utils.json_to_sheet(
+    dataset.dailyRows.map((d) => ({
+      Date: d.date,
+      Day: d.dayOfWeek,
+      Completed: d.completed,
+      Scheduled: d.scheduled,
+      Missed: d.missed,
+      'Rate (%)': d.ratePct,
+      Status: d.status,
+      'Completed Tasks': d.completedTasks,
+      'Missed / Pending Tasks': d.pendingTasks,
+    })),
+  );
+  dailySheet['!cols'] = [
+    { wch: 13 },
+    { wch: 6 },
+    { wch: 11 },
+    { wch: 11 },
+    { wch: 9 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 42 },
+    { wch: 42 },
+  ];
+  XLSX.utils.book_append_sheet(wb, dailySheet, 'Daily Summary');
 
   const taskSheet = XLSX.utils.json_to_sheet(
     dataset.tasks.map((t) => ({
@@ -326,7 +495,7 @@ export function exportDatasetAsExcel(dataset: ExportDataset, userEmail?: string 
   taskSheet['!cols'] = [
     { wch: 28 },
     { wch: 16 },
-    { wch: 14 },
+    { wch: 18 },
     { wch: 14 },
     { wch: 10 },
     { wch: 16 },
@@ -349,26 +518,6 @@ export function exportDatasetAsExcel(dataset: ExportDataset, userEmail?: string 
   );
   catSheet['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, catSheet, 'Skills & Categories');
-
-  const dailySheet = XLSX.utils.json_to_sheet(
-    dataset.dailyRows.map((d) => ({
-      Date: d.date,
-      Completed: d.completed,
-      Scheduled: d.scheduled,
-      'Rate (%)': d.ratePct,
-      Status: d.status,
-      'Completed Tasks': d.completedTasks,
-    })),
-  );
-  dailySheet['!cols'] = [
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 48 },
-  ];
-  XLSX.utils.book_append_sheet(wb, dailySheet, 'Daily Log');
 
   XLSX.writeFile(wb, filename);
   return filename;
@@ -483,7 +632,7 @@ export function exportDatasetAsPdf(dataset: ExportDataset, userEmail?: string | 
 
   cursorY = ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? cursorY + 60) + 22;
 
-  // Daily log table (capped visually to avoid giant empty ranges; all days still exported in Excel/CSV/JSON)
+  // Daily summary log table
   if (cursorY > pageHeight - 130) {
     doc.addPage();
     cursorY = 48;
@@ -492,28 +641,94 @@ export function exportDatasetAsPdf(dataset: ExportDataset, userEmail?: string | 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text('Daily Completion Log', 40, cursorY);
+  doc.text('Daily Summary Log', 40, cursorY);
 
   autoTable(doc, {
     startY: cursorY + 8,
     margin: { left: 40, right: 40 },
-    head: [['Date', 'Done', 'Rate', 'Status', 'Completed Tasks']],
+    head: [['Date', 'Day', 'Done', 'Rate', 'Status', 'Completed', 'Missed / Pending']],
     body: dataset.dailyRows.map((d) => [
       d.date,
+      d.dayOfWeek,
       `${d.completed}/${d.scheduled}`,
       `${d.ratePct}%`,
       d.status,
       d.completedTasks || '—',
+      d.pendingTasks || '—',
     ]),
-    styles: { fontSize: 8, cellPadding: 5, textColor: [30, 41, 59] },
+    styles: { fontSize: 7.5, cellPadding: 4.5, textColor: [30, 41, 59] },
     headStyles: { fillColor: [30, 41, 59], textColor: [241, 245, 249], fontStyle: 'bold' },
     columnStyles: {
-      0: { cellWidth: 68 },
-      1: { cellWidth: 46 },
-      2: { cellWidth: 42 },
-      3: { cellWidth: 56 },
+      0: { cellWidth: 60 },
+      1: { cellWidth: 28 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 46 },
     },
     alternateRowStyles: { fillColor: [248, 250, 252] },
+  });
+
+  // Date-by-Date Task Breakdown section
+  doc.addPage();
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.text('Date-by-Date Task Breakdown', 40, 46);
+
+  const visibleDateTaskRows = dataset.dateTaskRows.slice(0, PDF_DATE_TASK_ROW_LIMIT);
+  const truncatedCount = dataset.dateTaskRows.length - visibleDateTaskRows.length;
+
+  doc.setTextColor(100, 116, 139);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(
+    truncatedCount > 0
+      ? `Showing first ${visibleDateTaskRows.length} of ${dataset.dateTaskRows.length} entries. Export Excel or CSV for all rows.`
+      : `${dataset.dateTaskRows.length} task entries across ${dataset.daysCount} days (${dataset.fromDate} to ${dataset.toDate}).`,
+    40,
+    60,
+  );
+
+  autoTable(doc, {
+    startY: 70,
+    margin: { left: 40, right: 40 },
+    head: [['Date', 'Day', 'Task', 'Category', 'Schedule', 'Status']],
+    body:
+      visibleDateTaskRows.length > 0
+        ? visibleDateTaskRows.map((r) => [
+            r.date,
+            r.dayOfWeek,
+            r.taskTitle,
+            r.category,
+            r.schedule,
+            r.status,
+          ])
+        : [['—', '—', 'No scheduled or completed tasks in selected range', '—', '—', '—']],
+    styles: { fontSize: 7.5, cellPadding: 4.5, textColor: [30, 41, 59] },
+    headStyles: { fillColor: [16, 185, 129], textColor: [5, 46, 22], fontStyle: 'bold' },
+    columnStyles: {
+      0: { cellWidth: 60 },
+      1: { cellWidth: 30 },
+      3: { cellWidth: 74 },
+      4: { cellWidth: 76 },
+      5: { cellWidth: 72 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    didParseCell: (hookData) => {
+      if (hookData.section === 'body' && hookData.column.index === 5) {
+        const val = String(hookData.cell.raw ?? '');
+        if (val.startsWith('Completed')) {
+          hookData.cell.styles.textColor = [5, 150, 105];
+          hookData.cell.styles.fontStyle = 'bold';
+        } else if (val === 'Missed') {
+          hookData.cell.styles.textColor = [220, 38, 38];
+          hookData.cell.styles.fontStyle = 'bold';
+        } else if (val === 'Upcoming') {
+          hookData.cell.styles.textColor = [217, 119, 6];
+          hookData.cell.styles.fontStyle = 'bold';
+        }
+      }
+    },
   });
 
   // Page footer numbering

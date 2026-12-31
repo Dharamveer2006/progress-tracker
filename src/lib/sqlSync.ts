@@ -1,6 +1,8 @@
 import type { AppSnapshot, BackupSummary, BackupTrigger, CoachMessage } from '../types';
-import { authFetch } from './firebase';
+import { auth, authFetch } from './firebase';
 import { migrateSnapshot } from './repository';
+
+const ADMIN_EMAIL_LOWER = 'dharamveersharma8809@gmail.com';
 
 interface LoadStateResponse {
   snapshot: AppSnapshot | null;
@@ -164,14 +166,45 @@ export interface AdminUserDetail {
   coachMessages: CoachMessage[];
 }
 
+function isCurrentUserVerifiedAdminEmail(): boolean {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  return (user.email || '').trim().toLowerCase() === ADMIN_EMAIL_LOWER;
+}
+
 export async function checkIsAdmin(): Promise<boolean> {
   try {
+    await auth.authStateReady();
     const res = await authFetch('/api/admin/me', { method: 'GET' });
-    if (!res.ok) return false;
+    if (res.status === 404 || res.status === 405) {
+      // Serverless host without Express /api/admin/me: firestore.rules still enforces isAdmin() server-side
+      return isCurrentUserVerifiedAdminEmail();
+    }
+    if (!res.ok) {
+      return isCurrentUserVerifiedAdminEmail();
+    }
     const data = (await res.json().catch(() => ({}))) as { isAdmin?: boolean };
-    return Boolean(data.isAdmin);
-  } catch {
+    if (data.isAdmin) return true;
+
+    // Retry once with a force-refreshed ID token in case email_verified just updated
+    const user = auth.currentUser;
+    if (user && isCurrentUserVerifiedAdminEmail()) {
+      const freshToken = await user.getIdToken(true);
+      const retryRes = await fetch('/api/admin/me', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${freshToken}` },
+      });
+      if (retryRes.ok) {
+        const retryData = (await retryRes.json().catch(() => ({}))) as { isAdmin?: boolean };
+        if (retryData.isAdmin) return true;
+      }
+      if (retryRes.status === 404 || retryRes.status === 405) {
+        return true;
+      }
+    }
     return false;
+  } catch {
+    return isCurrentUserVerifiedAdminEmail();
   }
 }
 

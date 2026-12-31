@@ -10,8 +10,16 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import type { AdminOverviewResponse, AdminUserDetail } from '../lib/sqlSync';
-import { fetchAdminOverview, fetchAdminUserDetail } from '../lib/sqlSync';
+import type { AdminOverviewResponse, AdminUserDetail, AdminUserSummary } from '../lib/sqlSync';
+import {
+  fetchAdminOverview,
+  fetchAdminUserDetail,
+  SqlUnavailableError,
+} from '../lib/sqlSync';
+import {
+  fetchFirestoreAdminOverview,
+  fetchFirestoreAdminUserDetail,
+} from '../lib/cloudAdmin';
 
 function formatRelativeDate(iso: string | null): string {
   if (!iso) return 'Never';
@@ -35,14 +43,27 @@ export function AdminView() {
   const [selectedDetail, setSelectedDetail] = useState<AdminUserDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [usingFirestore, setUsingFirestore] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await fetchAdminOverview();
+      setUsingFirestore(false);
       setOverview(data);
     } catch (err) {
+      if (err instanceof SqlUnavailableError) {
+        try {
+          const fsData = await fetchFirestoreAdminOverview();
+          setUsingFirestore(true);
+          setOverview(fsData);
+          return;
+        } catch (fsErr) {
+          setError(fsErr instanceof Error ? fsErr.message : 'Unable to load user directory.');
+          return;
+        }
+      }
       setError(err instanceof Error ? err.message : 'Unable to load user directory.');
     } finally {
       setLoading(false);
@@ -53,13 +74,37 @@ export function AdminView() {
     void loadOverview();
   }, [loadOverview]);
 
-  const handleOpenUser = async (userId: number) => {
+  const handleOpenUser = async (target: Pick<AdminUserSummary, 'id' | 'uid'>) => {
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const detail = await fetchAdminUserDetail(userId);
+      if (usingFirestore) {
+        const detail = await fetchFirestoreAdminUserDetail(target.uid);
+        if (!detail) {
+          setDetailError('User profile not found.');
+          return;
+        }
+        setSelectedDetail(detail);
+        return;
+      }
+      const detail = await fetchAdminUserDetail(target.id);
       setSelectedDetail(detail);
     } catch (err) {
+      if (err instanceof SqlUnavailableError) {
+        try {
+          const detail = await fetchFirestoreAdminUserDetail(target.uid);
+          if (!detail) {
+            setDetailError('User profile not found.');
+            return;
+          }
+          setUsingFirestore(true);
+          setSelectedDetail(detail);
+          return;
+        } catch (fsErr) {
+          setDetailError(fsErr instanceof Error ? fsErr.message : 'Unable to load user data.');
+          return;
+        }
+      }
       setDetailError(err instanceof Error ? err.message : 'Unable to load user data.');
     } finally {
       setDetailLoading(false);
@@ -93,7 +138,7 @@ export function AdminView() {
 
           <button
             type="button"
-            onClick={() => void handleOpenUser(u.id)}
+            onClick={() => void handleOpenUser(u)}
             disabled={detailLoading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#13181F] hover:bg-[#1A212B] border border-[#262D38] text-xs font-medium text-[#8B949E] hover:text-[#E6EDF3] transition-colors cursor-pointer disabled:opacity-50"
           >
@@ -347,9 +392,9 @@ export function AdminView() {
             <div className="divide-y divide-[#262D38]">
               {filteredUsers.map((u) => (
                 <button
-                  key={u.id}
+                  key={u.uid || u.id}
                   type="button"
-                  onClick={() => void handleOpenUser(u.id)}
+                  onClick={() => void handleOpenUser(u)}
                   disabled={detailLoading}
                   className="w-full text-left px-4 sm:px-5 py-3.5 hover:bg-[#1A212B]/60 transition-colors flex flex-wrap items-center justify-between gap-3 cursor-pointer disabled:opacity-60"
                 >

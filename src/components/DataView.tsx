@@ -24,6 +24,7 @@ import {
   exportDatasetAsPdf,
   getDefaultExportBounds,
 } from '../lib/exportUtils';
+import type { CsvExportMode } from '../lib/exportUtils';
 
 interface DataViewProps {
   snapshot: AppSnapshot;
@@ -99,6 +100,7 @@ export function DataView({
   const [fromDate, setFromDate] = useState<string>(() => bounds.minDate);
   const [toDate, setToDate] = useState<string>(() => bounds.maxDate);
   const [includeArchived, setIncludeArchived] = useState<boolean>(true);
+  const [csvMode, setCsvMode] = useState<CsvExportMode>('date-by-date');
   const [activePreset, setActivePreset] = useState<'7d' | '30d' | '90d' | 'ytd' | 'all' | 'custom'>('all');
   const [exportBusy, setExportBusy] = useState<'pdf' | 'excel' | 'csv' | 'json' | null>(null);
 
@@ -146,7 +148,7 @@ export function DataView({
       } else if (format === 'excel') {
         filename = exportDatasetAsExcel(exportDataset, userEmail);
       } else if (format === 'csv') {
-        filename = exportDatasetAsCsv(exportDataset);
+        filename = exportDatasetAsCsv(exportDataset, csvMode);
       } else {
         filename = exportDatasetAsJson(exportDataset);
       }
@@ -362,8 +364,8 @@ export function DataView({
               </h2>
             </div>
             <p className="text-xs text-[#8B949E] leading-relaxed max-w-lg">
-              Choose any date range and export a polished PDF report, multi-sheet Excel workbook,
-              CSV daily log, or re-importable JSON backup (v1).
+              Choose any date range for full date-by-date data in PDF, multi-sheet Excel, or CSV,
+              plus a re-importable JSON backup (v1).
             </p>
           </div>
           <div className="text-xs font-mono tabular-nums text-[#6E7681]">
@@ -431,19 +433,50 @@ export function DataView({
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <label className="inline-flex items-center gap-2 text-xs text-[#8B949E] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeArchived}
-                onChange={(e) => setIncludeArchived(e.target.checked)}
-                className="rounded border-[#343D4B] bg-[#0B0E11] text-[#10B981] focus:ring-[#10B981]"
-              />
-              <span>Include paused tasks</span>
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-[#8B949E] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeArchived}
+                  onChange={(e) => setIncludeArchived(e.target.checked)}
+                  className="rounded border-[#343D4B] bg-[#0B0E11] text-[#10B981] focus:ring-[#10B981]"
+                />
+                <span>Include paused tasks</span>
+              </label>
+
+              <div
+                className="inline-flex items-center rounded-md border border-[#262D38] bg-[#0B0E11] p-0.5 text-[11px]"
+                role="group"
+                aria-label="CSV export layout"
+              >
+                <button
+                  type="button"
+                  onClick={() => setCsvMode('date-by-date')}
+                  className={`px-2 py-1 rounded transition-colors cursor-pointer ${
+                    csvMode === 'date-by-date'
+                      ? 'bg-[#10B981]/15 text-[#6EE7B7] font-medium'
+                      : 'text-[#8B949E] hover:text-[#E6EDF3]'
+                  }`}
+                >
+                  CSV: Date-by-date
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCsvMode('daily-summary')}
+                  className={`px-2 py-1 rounded transition-colors cursor-pointer ${
+                    csvMode === 'daily-summary'
+                      ? 'bg-[#10B981]/15 text-[#6EE7B7] font-medium'
+                      : 'text-[#8B949E] hover:text-[#E6EDF3]'
+                  }`}
+                >
+                  Daily summary
+                </button>
+              </div>
+            </div>
 
             <span className="text-[11px] font-mono tabular-nums text-[#6E7681]">
-              {exportDataset.daysCount} days · {exportDataset.activeDays} active ·{' '}
+              {exportDataset.daysCount} days · {exportDataset.dateTaskRows.length} date entries ·{' '}
               {exportDataset.totalCompleted} check-ins · {exportDataset.overallRatePct}% rate
             </span>
           </div>

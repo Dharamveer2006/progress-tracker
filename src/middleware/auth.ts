@@ -7,10 +7,8 @@ export interface AuthRequest extends Request {
 }
 
 export const ADMIN_EMAIL = (
-  process.env.ADMIN_EMAIL || 'dharamveersharma8809@gmail.com'
-)
-  .trim()
-  .toLowerCase();
+  process.env.ADMIN_EMAIL?.trim() || 'dharamveersharma8809@gmail.com'
+).toLowerCase();
 
 export function isTokenAdmin(tokenUser?: DecodedIdToken): boolean {
   if (!tokenUser) return false;
