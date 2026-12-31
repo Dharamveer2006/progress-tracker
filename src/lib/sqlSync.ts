@@ -112,3 +112,65 @@ export async function deleteAllSqlUserData(): Promise<void> {
   const res = await authFetch('/api/data/all', { method: 'DELETE' });
   await parseJsonOrThrow(res, 'Unable to delete cloud data');
 }
+
+export interface AdminUserSummary {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl: string;
+  taskCount: number;
+  completionDayCount: number;
+  backupCount: number;
+  chatMessageCount: number;
+  lastSavedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminOverviewResponse {
+  users: AdminUserSummary[];
+  totals: {
+    totalUsers: number;
+    totalTasks: number;
+    totalBackups: number;
+    totalChatMessages: number;
+  };
+}
+
+export interface AdminUserDetail {
+  user: AdminUserSummary;
+  tasks: {
+    id: string;
+    title: string;
+    category: string;
+    frequency: string;
+    archived: boolean;
+    target?: string;
+  }[];
+  categories: { id: string; name: string; color: string }[];
+  backups: BackupSummary[];
+  recentCompletionDays: { date: string; completedCount: number }[];
+  coachMessages: CoachMessage[];
+}
+
+export async function checkIsAdmin(): Promise<boolean> {
+  try {
+    const res = await authFetch('/api/admin/me', { method: 'GET' });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => ({}))) as { isAdmin?: boolean };
+    return Boolean(data.isAdmin);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
+  const res = await authFetch('/api/admin/users', { method: 'GET' });
+  return parseJsonOrThrow<AdminOverviewResponse>(res, 'Unable to load admin user directory');
+}
+
+export async function fetchAdminUserDetail(userId: number): Promise<AdminUserDetail> {
+  const res = await authFetch(`/api/admin/users/${userId}`, { method: 'GET' });
+  return parseJsonOrThrow<AdminUserDetail>(res, 'Unable to load user details');
+}

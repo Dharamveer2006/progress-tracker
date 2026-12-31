@@ -879,6 +879,239 @@ export async function deleteAllAccountData(
   }
 }
 
+export interface AdminUserSummary {
+  id: number;
+  uid: string;
+  email: string;
+  displayName: string;
+  photoUrl: string;
+  taskCount: number;
+  completionDayCount: number;
+  backupCount: number;
+  chatMessageCount: number;
+  lastSavedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUserDetail {
+  user: AdminUserSummary;
+  tasks: {
+    id: string;
+    title: string;
+    category: string;
+    frequency: string;
+    archived: boolean;
+    target?: string;
+  }[];
+  categories: { id: string; name: string; color: string }[];
+  backups: BackupSummaryRow[];
+  recentCompletionDays: { date: string; completedCount: number }[];
+  coachMessages: CoachMessagePayload[];
+}
+
+export async function listAllUsersForAdmin(): Promise<{
+  users: AdminUserSummary[];
+  totals: {
+    totalUsers: number;
+    totalTasks: number;
+    totalBackups: number;
+    totalChatMessages: number;
+  };
+}> {
+  try {
+    const [userRows, snapRows, backupRows, msgRows] = await Promise.all([
+      db.select().from(users).orderBy(desc(users.updatedAt)),
+      db
+        .select({
+          userId: userSnapshots.userId,
+          tasks: userSnapshots.tasks,
+          completions: userSnapshots.completions,
+          updatedAt: userSnapshots.updatedAt,
+        })
+        .from(userSnapshots),
+      db
+        .select({
+          userId: snapshotBackups.userId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(snapshotBackups)
+        .groupBy(snapshotBackups.userId),
+      db
+        .select({
+          userId: coachMessages.userId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(coachMessages)
+        .groupBy(coachMessages.userId),
+    ]);
+
+    const snapByUser = new Map<
+      number,
+      { taskCount: number; completionDayCount: number; updatedAt: Date }
+    >();
+    for (const s of snapRows) {
+      const taskCount = Array.isArray(s.tasks) ? s.tasks.length : 0;
+      const completionDayCount =
+        s.completions && typeof s.completions === 'object' ? Object.keys(s.completions).length : 0;
+      snapByUser.set(s.userId, { taskCount, completionDayCount, updatedAt: s.updatedAt });
+    }
+
+    const backupsByUser = new Map<number, number>();
+    for (const b of backupRows) {
+      backupsByUser.set(b.userId, Number(b.count) || 0);
+    }
+
+    const chatsByUser = new Map<number, number>();
+    for (const m of msgRows) {
+      chatsByUser.set(m.userId, Number(m.count) || 0);
+    }
+
+    let totalTasks = 0;
+    let totalBackups = 0;
+    let totalChatMessages = 0;
+
+    const mapped: AdminUserSummary[] = userRows.map((u) => {
+      const snap = snapByUser.get(u.id);
+      const taskCount = snap?.taskCount ?? 0;
+      const completionDayCount = snap?.completionDayCount ?? 0;
+      const backupCount = backupsByUser.get(u.id) ?? 0;
+      const chatMessageCount = chatsByUser.get(u.id) ?? 0;
+      totalTasks += taskCount;
+      totalBackups += backupCount;
+      totalChatMessages += chatMessageCount;
+      return {
+        id: u.id,
+        uid: u.uid,
+        email: u.email,
+        displayName: u.displayName,
+        photoUrl: u.photoUrl,
+        taskCount,
+        completionDayCount,
+        backupCount,
+        chatMessageCount,
+        lastSavedAt: snap?.updatedAt ? snap.updatedAt.toISOString() : null,
+        createdAt: u.createdAt.toISOString(),
+        updatedAt: u.updatedAt.toISOString(),
+      };
+    });
+
+    return {
+      users: mapped,
+      totals: {
+        totalUsers: mapped.length,
+        totalTasks,
+        totalBackups,
+        totalChatMessages,
+      },
+    };
+  } catch (error) {
+    console.error('Failed to list users for admin:', error);
+    throw new Error('Unable to load user directory right now.', { cause: error });
+  }
+}
+
+export async function getUserDetailForAdmin(targetUserId: number): Promise<AdminUserDetail | null> {
+  try {
+    const userRows = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    const u = userRows[0];
+    if (!u) return null;
+
+    const [snapRows, backupRows, msgRows] = await Promise.all([
+      db.select().from(userSnapshots).where(eq(userSnapshots.userId, u.id)).limit(1),
+      db
+        .select({
+          id: snapshotBackups.id,
+          label: snapshotBackups.label,
+          trigger: snapshotBackups.trigger,
+          taskCount: snapshotBackups.taskCount,
+          completionDayCount: snapshotBackups.completionDayCount,
+          ownerEmail: snapshotBackups.ownerEmail,
+          createdAt: snapshotBackups.createdAt,
+        })
+        .from(snapshotBackups)
+        .where(eq(snapshotBackups.userId, u.id))
+        .orderBy(desc(snapshotBackups.createdAt), desc(snapshotBackups.id)),
+      db
+        .select()
+        .from(coachMessages)
+        .where(eq(coachMessages.userId, u.id))
+        .orderBy(asc(coachMessages.id)),
+    ]);
+
+    const snap = snapRows[0];
+    const rawTasks = snap && Array.isArray(snap.tasks) ? (snap.tasks as Record<string, unknown>[]) : [];
+    const rawCategories =
+      snap && Array.isArray(snap.categories) ? (snap.categories as Record<string, unknown>[]) : [];
+    const rawCompletions =
+      snap && snap.completions && typeof snap.completions === 'object'
+        ? (snap.completions as Record<string, Record<string, boolean>>)
+        : {};
+
+    const tasks = rawTasks.map((t) => ({
+      id: typeof t.id === 'string' ? t.id : '',
+      title: typeof t.title === 'string' ? t.title : 'Untitled task',
+      category: typeof t.category === 'string' ? t.category : 'General',
+      frequency: typeof t.frequency === 'string' ? t.frequency : 'daily',
+      archived: Boolean(t.archived),
+      ...(typeof t.target === 'string' && t.target ? { target: t.target } : {}),
+    }));
+
+    const categories = rawCategories.map((c) => ({
+      id: typeof c.id === 'string' ? c.id : '',
+      name: typeof c.name === 'string' ? c.name : '',
+      color: typeof c.color === 'string' ? c.color : 'emerald',
+    }));
+
+    const recentCompletionDays = Object.entries(rawCompletions)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 14)
+      .map(([date, dayMap]) => ({
+        date,
+        completedCount: dayMap && typeof dayMap === 'object' ? Object.keys(dayMap).length : 0,
+      }));
+
+    const mappedMessages: CoachMessagePayload[] = msgRows.map((m) => ({
+      id: m.messageId,
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      text: m.text,
+      timestamp: m.timestamp,
+      ...(Array.isArray(m.actions) && m.actions.length > 0
+        ? { actions: m.actions as CoachMessagePayload['actions'] }
+        : {}),
+      ...(Array.isArray(m.sources) && m.sources.length > 0
+        ? { sources: m.sources as CoachMessagePayload['sources'] }
+        : {}),
+      ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
+    }));
+
+    return {
+      user: {
+        id: u.id,
+        uid: u.uid,
+        email: u.email,
+        displayName: u.displayName,
+        photoUrl: u.photoUrl,
+        taskCount: tasks.length,
+        completionDayCount: Object.keys(rawCompletions).length,
+        backupCount: backupRows.length,
+        chatMessageCount: mappedMessages.length,
+        lastSavedAt: snap?.updatedAt ? snap.updatedAt.toISOString() : null,
+        createdAt: u.createdAt.toISOString(),
+        updatedAt: u.updatedAt.toISOString(),
+      },
+      tasks,
+      categories,
+      backups: backupRows.map(toBackupSummary),
+      recentCompletionDays,
+      coachMessages: mappedMessages,
+    };
+  } catch (error) {
+    console.error('Failed to load user detail for admin:', error);
+    throw new Error('Unable to load user details right now.', { cause: error });
+  }
+}
+
 export async function checkDatabaseHealth(): Promise<boolean> {
   try {
     await db.execute(sql`SELECT 1`);

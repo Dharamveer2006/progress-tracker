@@ -84,13 +84,17 @@ const VALID_ACTION_TYPES = new Set([
   'delete_task',
   'pause_task',
   'resume_task',
+  'pause_all_tasks',
+  'resume_all_tasks',
   'set_task_completion',
   'complete_all_today',
+  'uncheck_all_today',
   'add_category',
   'update_category',
   'delete_category',
   'navigate',
   'set_filters',
+  'clear_filters',
   'create_competition',
   'invite_to_competition',
   'join_competition',
@@ -105,6 +109,7 @@ const VALID_ACTION_TYPES = new Set([
   'reset_demo_data',
   'delete_all_data',
   'clear_chat',
+  'close_assistant',
 ]);
 
 const COACH_CHAT_RESPONSE_SCHEMA = {
@@ -113,12 +118,12 @@ const COACH_CHAT_RESPONSE_SCHEMA = {
     reply: {
       type: 'string',
       description:
-        'Concise, warm, plain-language response to the user. If executing actions, state clearly what you did (or what confirmation dialog will open). Never invent metrics or pretend an unsupported action ran.',
+        'Concise, crisp, helpful response from Stride. If executing actions, summarize what you did (or which confirmation dialog opened). For general Q&A, give a thorough Markdown answer. Never invent metrics or pretend an unsupported action ran.',
     },
     actions: {
       type: 'array',
       description:
-        'Ordered list of concrete website actions to execute immediately to satisfy the user request (max 10). Return an empty array for pure questions/advice.',
+        'Ordered list of concrete website actions to execute immediately in a single turn to fulfill the entire user request (max 25). Return an empty array for pure questions/advice.',
       items: {
         type: 'object',
         properties: {
@@ -268,21 +273,21 @@ export function formatContextForPrompt(ctx: CoachContextPayload): string {
         : '',
     ].filter(Boolean);
     const extras = [
-      t.target ? `target: ${t.target}` : '',
-      t.notes ? `notes: ${t.notes}` : '',
+      t.target ? `target:${t.target}` : '',
+      t.notes ? `notes:${t.notes.slice(0, 80)}` : '',
     ]
       .filter(Boolean)
-      .join('; ');
-    return `- [${t.id}] "${t.title}" | ${t.category} | ${freqLabel} | ${statusParts.join('/')} | streak ${t.currentStreak}d (best ${t.bestStreak}d) | 30d ${Math.round(t.completionRate30d * 100)}%${extras ? ` | ${extras}` : ''}`;
+      .join(';');
+    return `- [${t.id}] "${t.title}" | ${t.category} | ${freqLabel} | ${statusParts.join('/')} | ${t.currentStreak}d(best ${t.bestStreak}d) | 30d:${Math.round(t.completionRate30d * 100)}%${extras ? ` | ${extras}` : ''}`;
   });
 
   const pausedLines = pausedTasks
-    .slice(0, 30)
+    .slice(0, 25)
     .map((t) => `- [PAUSED ${t.id}] "${t.title}" (${t.category})`);
 
   const compLines = (ctx.competitions || []).map(
     (c) =>
-      `- [${c.id}] "${c.title}" | ${c.status} | ${c.isCreator ? 'creator' : 'member'} | ${c.memberCount} players | linkJoin:${c.allowLinkJoin ? 'on' : 'off'}${c.endDate ? ` | ends ${c.endDate}` : ''}${c.invitedEmails.length ? ` | invited: ${c.invitedEmails.join(', ')}` : ''}`,
+      `- [${c.id}] "${c.title}" | ${c.status} | ${c.isCreator ? 'creator' : 'member'} | ${c.memberCount}p | link:${c.allowLinkJoin ? 'on' : 'off'}${c.endDate ? ` | end:${c.endDate}` : ''}${c.invitedEmails.length ? ` | inv:${c.invitedEmails.join(',')}` : ''}`,
   );
 
   const inviteLines = (ctx.pendingInvites || []).map(
@@ -290,8 +295,8 @@ export function formatContextForPrompt(ctx: CoachContextPayload): string {
   );
 
   const recentLines = (ctx.recentDays || [])
-    .slice(-14)
-    .map((d) => `${d.date}: ${d.completed}/${d.total}`)
+    .slice(-10)
+    .map((d) => `${d.date}:${d.completed}/${d.total}`)
     .join(', ');
 
   return [
@@ -334,18 +339,32 @@ function formatErrorResponse(
         status: 429,
         code: 'SEARCH_QUOTA_EXCEEDED',
         message:
-          'Google Search grounding hit a quota limit on the current API key. Enable billing/search quota on your key, or ask Gemini directly without web search.',
+          'Live Google Search hit a quota limit on this API key. Tap below to get an instant direct answer from Stride instead.',
       };
     }
     return {
       status: 429,
-      message: 'Gemini rate limit or quota reached. Please wait a moment and try again.',
+      message: 'Stride hit a temporary rate limit. Please try again in a moment.',
     };
   }
   if (rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')) {
     return {
       status: 503,
-      message: 'Gemini is temporarily busy. Please try again in a few seconds.',
+      message: 'Stride is temporarily busy. Please try again in a few seconds.',
+    };
+  }
+  if (
+    rawMessage.includes('timed out') ||
+    rawMessage.includes('TimeoutError') ||
+    rawMessage.includes('AbortError') ||
+    rawMessage.includes('ETIMEDOUT')
+  ) {
+    return {
+      status: 504,
+      ...(options?.isWebSearch ? { code: 'SEARCH_QUOTA_EXCEEDED' } : {}),
+      message: options?.isWebSearch
+        ? 'Google Search took too long to respond. Tap below to get an instant answer from Stride instead.'
+        : 'Stride took too long to respond. Please try again.',
     };
   }
   if (
@@ -361,7 +380,7 @@ function formatErrorResponse(
   }
   return {
     status: 500,
-    message: rawMessage || 'Unexpected server error while contacting Gemini.',
+    message: rawMessage || 'Unexpected server error while contacting Stride.',
   };
 }
 
@@ -394,7 +413,7 @@ function extractJsonObject(raw: string): { reply: string; actions: Record<string
               const t = (a as Record<string, unknown>).type;
               return typeof t === 'string' && VALID_ACTION_TYPES.has(t);
             })
-            .slice(0, 10)
+            .slice(0, 25)
         : [];
       return { reply: reply || unfenced, actions };
     }
@@ -611,26 +630,28 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       }
       searchInputParts.push('', 'User Message:', latestUserText);
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        system_instruction: [
-          'You are Gemini inside Progress Tracker — a helpful, accurate, conversational AI assistant with live Google Search access.',
-          'Answer general knowledge, research, coding, study, health, current events, and productivity questions clearly and directly like Gemini.',
-          'Use Google Search whenever facts could be recent, time-sensitive, or benefit from verification.',
-          'Format answers cleanly with Markdown headings, short paragraphs, code blocks, or concise bullets when helpful.',
-          'If the user asks to modify tasks, tags, competitions, or app settings while Web Search mode is active, remind them to toggle Web Search off so you can run website actions directly.',
-        ].join('\n'),
-        input: searchInputParts.join('\n'),
-        tools: [{ type: 'google_search' }],
-        generation_config: { thinking_level: 'minimal' },
-        store: false,
-      });
+      const interaction = await ai.interactions.create(
+        {
+          model: 'gemini-3.5-flash-lite',
+          system_instruction: [
+            'You are Stride — the fast, intelligent AI assistant built into Progress Tracker with live Google Search access.',
+            'Answer general knowledge, research, coding, study, health, current events, and productivity questions clearly and directly in clean Markdown.',
+            'Use Google Search whenever facts could be recent, time-sensitive, or benefit from verification.',
+            'If the user asks to modify tasks, tags, competitions, or app settings while Search web is active, remind them to toggle Search web off so Stride can execute website actions directly.',
+          ].join('\n'),
+          input: searchInputParts.join('\n'),
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+        },
+        { timeout: 10000, maxRetries: 0 },
+      );
 
       const rawText = interaction.output_text?.trim();
       if (!rawText) {
         return {
           status: 502,
-          json: { error: 'Gemini returned an empty web search response. Please try again.' },
+          json: { error: 'Stride returned an empty web search response. Please try again.' },
         };
       }
 
@@ -667,35 +688,38 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
         ]
       : promptText;
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      system_instruction: [
-        'You are Gemini inside Progress Tracker — a smart, conversational, full-permission AI assistant inside a daily task, calendar, streak, and friend-competition web app.',
-        'Answer ANY general question (coding, math, study, writing, image analysis, productivity, health, everyday questions) thoroughly and clearly in clean Markdown just like Gemini.',
-        'When the user asks you to do something inside the app (adding/editing/deleting/pausing/resuming/completing tasks, managing category tags, switching tabs or dates, filtering tasks, creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, or clearing chat), execute it via the `actions` JSON array.',
-        'Rules:',
-        '1. For general questions, explanations, coding, brainstorming, image analysis, or advice only, return `actions: []` and give a rich, genuinely helpful Gemini-quality answer (using Markdown formatting like bold, bullets, numbered steps, and fenced code blocks where appropriate).',
-        '2. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
-        '3. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one.',
-        '4. You may combine multiple actions in one turn (e.g., add 3 tasks, mark one done, navigate to Calendar).',
-        '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation prompt before running it. Mention that briefly in `reply`.',
-        '6. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
-      ].join('\n'),
-      input: interactionInput,
-      generation_config: { thinking_level: 'minimal' },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: COACH_CHAT_RESPONSE_SCHEMA,
+    const interaction = await ai.interactions.create(
+      {
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: [
+          'You are Stride — the fast, conversational, full-permission AI command assistant built into Progress Tracker (a daily task, calendar, streak, backup, and friend-competition web app).',
+          'Answer ANY general question (coding, math, study, writing, image analysis, productivity, health, everyday questions) thoroughly, fast, and clearly in clean Markdown.',
+          'You can execute ALL website tasks in a SINGLE prompt by emitting an ordered list of up to 25 actions inside `actions`: adding/editing/deleting/pausing/resuming tasks, bulk pausing/resuming tasks (`pause_all_tasks`/`resume_all_tasks`, optional `category`), completing/unchecking tasks, `complete_all_today` / `uncheck_all_today`, creating/renaming/recoloring/deleting category tags, navigating tabs or dates, setting or clearing filters (`set_filters`/`clear_filters`), creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, clearing chat, or closing the Stride drawer (`close_assistant`).',
+          'Rules:',
+          '1. For pure questions, explanations, coding, brainstorming, image analysis, or advice, return `actions: []` and give a rich, crisp Markdown answer (bold, bullets, numbered steps, fenced code blocks where helpful).',
+          '2. When the user requests multiple changes in one prompt (even 5–20 steps), execute EVERY single requested action in order in one turn — do not stop early or ask them to repeat steps one by one.',
+          '3. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
+          '4. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one. If they ask to add a task AND mark it done now, set `completeOnDate: true`.',
+          '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation dialog before running it. Mention that briefly in `reply`.',
+          '6. When referencing app stats, use only real metrics from the snapshot (never invent numbers). Never pretend you searched the live web when Search web is off — let the user know they can toggle "Search web" on for live Google Search citations.',
+        ].join('\n'),
+        input: interactionInput,
+        generation_config: { thinking_level: 'minimal' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: COACH_CHAT_RESPONSE_SCHEMA,
+        },
+        store: false,
       },
-      store: false,
-    });
+      { timeout: 18000, maxRetries: 1 },
+    );
 
     const rawText = interaction.output_text?.trim();
     if (!rawText) {
       return {
         status: 502,
-        json: { error: 'Gemini returned an empty response. Please try again.' },
+        json: { error: 'Stride returned an empty response. Please try again.' },
       };
     }
 
@@ -722,75 +746,78 @@ export async function runCoachAnalyze(body: unknown): Promise<ApiResult> {
     const contextText = formatContextForPrompt(payload.context);
     const ai = getGeminiClient();
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      generation_config: { thinking_level: 'minimal' },
-      system_instruction:
-        "You are a pragmatic habit strategist analyzing a user's Progress Tracker streak snapshot. Be specific, honest, and concise. Only reference real task IDs present in the snapshot when suggesting task tweaks. Never invent metrics.",
-      input: `Analyze this daily habit tracker snapshot and return structured coaching insights plus up to 3 concrete task tweaks (only if helpful):\n\n${contextText}`,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            summary: {
-              type: 'string',
-              description: 'A concise 2-sentence overview of current momentum and consistency.',
-            },
-            strengths: {
-              type: 'array',
-              items: { type: 'string' },
-              description: '2 to 3 concrete strengths grounded in the data.',
-            },
-            frictionPoints: {
-              type: 'array',
-              items: { type: 'string' },
-              description: '1 to 3 realistic bottlenecks or drop-off patterns.',
-            },
-            recommendations: {
-              type: 'array',
-              items: { type: 'string' },
-              description: '2 to 3 actionable steps for the next 7 days.',
-            },
-            suggestedTweaks: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  taskId: {
-                    type: 'string',
-                    description: 'Exact ID of an existing active task from the snapshot.',
-                  },
-                  taskTitle: { type: 'string' },
-                  rationale: {
-                    type: 'string',
-                    description: 'One short sentence explaining why this tweak helps.',
-                  },
-                  proposedFrequency: {
-                    type: 'string',
-                    enum: ['daily', 'weekdays'],
-                    description: 'Optional proposed simpler frequency.',
-                  },
-                  proposedTarget: {
-                    type: 'string',
-                    description: 'Optional clearer or smaller target/note text.',
-                  },
-                },
-                required: ['taskId', 'taskTitle', 'rationale'],
+    const interaction = await ai.interactions.create(
+      {
+        model: 'gemini-3.5-flash-lite',
+        generation_config: { thinking_level: 'minimal' },
+        system_instruction:
+          "You are Stride, a pragmatic habit strategist analyzing a user's Progress Tracker streak snapshot. Be specific, honest, and concise. Only reference real task IDs present in the snapshot when suggesting task tweaks. Never invent metrics.",
+        input: `Analyze this daily habit tracker snapshot and return structured coaching insights plus up to 3 concrete task tweaks (only if helpful):\n\n${contextText}`,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: {
+                type: 'string',
+                description: 'A concise 2-sentence overview of current momentum and consistency.',
               },
-              description: 'Optional concrete edits to apply directly to existing tasks.',
+              strengths: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '2 to 3 concrete strengths grounded in the data.',
+              },
+              frictionPoints: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '1 to 3 realistic bottlenecks or drop-off patterns.',
+              },
+              recommendations: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '2 to 3 actionable steps for the next 7 days.',
+              },
+              suggestedTweaks: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    taskId: {
+                      type: 'string',
+                      description: 'Exact ID of an existing active task from the snapshot.',
+                    },
+                    taskTitle: { type: 'string' },
+                    rationale: {
+                      type: 'string',
+                      description: 'One short sentence explaining why this tweak helps.',
+                    },
+                    proposedFrequency: {
+                      type: 'string',
+                      enum: ['daily', 'weekdays'],
+                      description: 'Optional proposed simpler frequency.',
+                    },
+                    proposedTarget: {
+                      type: 'string',
+                      description: 'Optional clearer or smaller target/note text.',
+                    },
+                  },
+                  required: ['taskId', 'taskTitle', 'rationale'],
+                },
+                description: 'Optional concrete edits to apply directly to existing tasks.',
+              },
             },
+            required: ['summary', 'strengths', 'frictionPoints', 'recommendations', 'suggestedTweaks'],
           },
-          required: ['summary', 'strengths', 'frictionPoints', 'recommendations', 'suggestedTweaks'],
         },
       },
-    });
+      { timeout: 15000, maxRetries: 1 },
+    );
 
     const rawJson = interaction.output_text?.trim();
     if (!rawJson) {
-      return { status: 502, json: { error: 'Gemini returned an empty analysis.' } };
+      return { status: 502, json: { error: 'Stride returned an empty analysis.' } };
     }
 
     const parsed = JSON.parse(rawJson) as Record<string, unknown>;
@@ -813,18 +840,21 @@ export async function runCoachQuickPrompt(body: unknown): Promise<ApiResult> {
       : 'No context provided.';
 
     const ai = getGeminiClient();
-    const interaction = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
-      system_instruction:
-        'Give one sharp, actionable habit tip in 1 to 2 short sentences based strictly on the snapshot. Plain prose, no markdown headings.',
-      input: `Request: ${intent}\n\nSnapshot:\n${contextText}`,
-      generation_config: { thinking_level: 'minimal' },
-      store: false,
-    });
+    const interaction = await ai.interactions.create(
+      {
+        model: 'gemini-3.5-flash-lite',
+        system_instruction:
+          'You are Stride. Give one sharp, actionable habit tip in 1 to 2 short sentences based strictly on the snapshot. Plain prose, no markdown headings.',
+        input: `Request: ${intent}\n\nSnapshot:\n${contextText}`,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+      },
+      { timeout: 12000, maxRetries: 1 },
+    );
 
     const tip = interaction.output_text?.trim();
     if (!tip) {
-      return { status: 502, json: { error: 'Gemini returned an empty suggestion.' } };
+      return { status: 502, json: { error: 'Stride returned an empty suggestion.' } };
     }
 
     return { status: 200, json: { tip } };

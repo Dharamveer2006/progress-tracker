@@ -23,7 +23,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Tag,
   Trash2,
   Trophy,
@@ -85,6 +87,7 @@ import {
   restoreSnapshotFromCloud,
 } from './lib/cloudSync';
 import {
+  checkIsAdmin,
   createSqlBackup,
   deleteAllSqlUserData,
   deleteSqlBackup,
@@ -120,6 +123,7 @@ import type { TaskDraft } from './components/TaskModal';
 import { CoachDrawer } from './components/CoachDrawer';
 import type { CoachSendOptions } from './components/CoachDrawer';
 import { AnalyticsView } from './components/AnalyticsView';
+import { AdminView } from './components/AdminView';
 import { CalendarView } from './components/CalendarView';
 import { DataView } from './components/DataView';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -192,6 +196,7 @@ export default function App() {
   const [sqlBackups, setSqlBackups] = useState<BackupSummary[]>([]);
   const [sqlBackupsLoading, setSqlBackupsLoading] = useState(false);
   const [sqlHydrated, setSqlHydrated] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const lastSavedSqlSigRef = useRef<string>('');
   const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [coachHistoryLoading, setCoachHistoryLoading] = useState(false);
@@ -322,6 +327,7 @@ export default function App() {
         setLastCloudBackupAt(undefined);
         setSqlBackups([]);
         setSqlHydrated(false);
+        setIsAdmin(false);
         lastSavedSqlSigRef.current = '';
         setJoinedCompetitions([]);
         setPendingInvites([]);
@@ -336,9 +342,14 @@ export default function App() {
         setSnapshot(loaded);
         setLastCloudBackupAt(loaded.lastCloudBackupAt);
       } else {
-        const seed = createSeedSnapshot();
-        localStorageRepository.save(nextUser.uid, seed);
-        setSnapshot(seed);
+        const cleanSnapshot: AppSnapshot = {
+          schemaVersion: 1,
+          tasks: [],
+          completions: {},
+          categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+          seeded: false,
+        };
+        setSnapshot(cleanSnapshot);
         setLastCloudBackupAt(undefined);
       }
     });
@@ -361,6 +372,10 @@ export default function App() {
           console.error('Firestore profile sync warning:', err),
         );
 
+        void checkIsAdmin().then((adminFlag) => {
+          if (!cancelled) setIsAdmin(adminFlag);
+        });
+
         const sqlState = await loadSqlUserState();
         if (cancelled) return;
 
@@ -376,27 +391,34 @@ export default function App() {
           setSqlBackups(sqlState.backups);
           setLastCloudBackupAt(sqlState.backups[0]?.createdAt ?? sqlState.lastSavedAt ?? undefined);
         } else {
-          // One-time migration path: check legacy Firestore backup before falling back to local seed
+          // One-time migration path: check legacy Firestore backup before starting clean
           const legacyBackup = await restoreSnapshotFromCloud(user).catch(() => null);
           if (cancelled) return;
           const initialSnap = legacyBackup?.snapshot ?? snapshotRef.current;
+          const hasData =
+            initialSnap.tasks.length > 0 || Object.keys(initialSnap.completions).length > 0;
           if (legacyBackup?.snapshot) {
             localStorageRepository.save(user.uid, legacyBackup.snapshot);
             setSnapshot(legacyBackup.snapshot);
           }
-          const created = await createSqlBackup(initialSnap, {
-            label: legacyBackup?.snapshot ? 'Migrated cloud backup' : 'Initial account backup',
-            trigger: 'manual',
-          });
-          if (cancelled) return;
+          if (hasData) {
+            const created = await createSqlBackup(initialSnap, {
+              label: legacyBackup?.snapshot ? 'Migrated cloud backup' : 'Initial account backup',
+              trigger: 'manual',
+            });
+            if (cancelled) return;
+            setSqlBackups(created.backups);
+            setLastCloudBackupAt(created.backup.createdAt);
+          } else {
+            setSqlBackups([]);
+            setLastCloudBackupAt(undefined);
+          }
           lastSavedSqlSigRef.current = JSON.stringify({
             tasks: initialSnap.tasks,
             completions: initialSnap.completions,
             categories: initialSnap.categories ?? [],
             seeded: initialSnap.seeded,
           });
-          setSqlBackups(created.backups);
-          setLastCloudBackupAt(created.backup.createdAt);
         }
 
         if (sqlState.coachMessages.length > 0) {
@@ -1369,14 +1391,14 @@ export default function App() {
           const fallbackMsg =
             res.status === 404
               ? 'AI endpoint (/api/coach/chat) was not found. Redeploy on Vercel with the api/ folder and GEMINI_API_KEY set.'
-              : `Unable to get response from Gemini Assistant (HTTP ${res.status}).`;
+              : `Unable to get response from Stride (HTTP ${res.status}).`;
           const errObj = new Error(data.error || fallbackMsg) as Error & { code?: string };
           if (data.code) errObj.code = data.code;
           throw errObj;
         }
       } catch (err) {
         setCoachMessages(coachMessages);
-        throw err instanceof Error ? err : new Error('Unable to reach Gemini Assistant right now.');
+        throw err instanceof Error ? err : new Error('Unable to reach Stride right now.');
       }
 
       const actionsToRun = Array.isArray(data.actions) ? data.actions : [];
@@ -1706,6 +1728,55 @@ export default function App() {
               });
               break;
             }
+            case 'uncheck_all_today': {
+              const dateKey =
+                action.date && isValidDateKey(action.date) && action.date <= todayKey
+                  ? action.date
+                  : todayKey;
+              const dayMap = workingSnapshot.completions[dateKey] || {};
+              const count = Object.keys(dayMap).length;
+              if (count > 0) {
+                const nextCompletions = { ...workingSnapshot.completions };
+                delete nextCompletions[dateKey];
+                workingSnapshot = { ...workingSnapshot, completions: nextCompletions };
+                snapshotDirty = true;
+              }
+              actionResults.push({
+                type: action.type,
+                label: count > 0 ? `Unchecked ${count} ${count === 1 ? 'task' : 'tasks'}` : 'No tasks were checked',
+                status: 'done',
+                detail: dateKey,
+              });
+              break;
+            }
+            case 'pause_all_tasks':
+            case 'resume_all_tasks': {
+              const archive = action.type === 'pause_all_tasks';
+              const catFilter = (action.category || action.categoryName || '').trim().toLowerCase();
+              let changed = 0;
+              workingSnapshot = {
+                ...workingSnapshot,
+                tasks: workingSnapshot.tasks.map((t) => {
+                  const matchesCategory = !catFilter || t.category.toLowerCase() === catFilter;
+                  if (matchesCategory && t.archived !== archive) {
+                    changed += 1;
+                    return { ...t, archived: archive, updatedAt: nowIso };
+                  }
+                  return t;
+                }),
+              };
+              if (changed > 0) snapshotDirty = true;
+              actionResults.push({
+                type: action.type,
+                label:
+                  changed > 0
+                    ? `${archive ? 'Paused' : 'Resumed'} ${changed} ${changed === 1 ? 'task' : 'tasks'}`
+                    : `No tasks needed ${archive ? 'pausing' : 'resuming'}`,
+                status: 'done',
+                ...(catFilter ? { detail: action.category || action.categoryName } : {}),
+              });
+              break;
+            }
             case 'add_category': {
               const name = normalizeCategoryName(action.categoryName || action.title || '');
               if (!name) {
@@ -1801,6 +1872,14 @@ export default function App() {
               if (action.searchQuery !== undefined) setSearchQuery(action.searchQuery);
               setShowFilters(true);
               actionResults.push({ type: action.type, label: 'Updated task filters', status: 'done' });
+              break;
+            }
+            case 'clear_filters': {
+              setScheduleFilter('scheduled');
+              setCategoryFilter('all');
+              setStatusFilter('all');
+              setSearchQuery('');
+              actionResults.push({ type: action.type, label: 'Cleared all filters', status: 'done' });
               break;
             }
             case 'create_competition': {
@@ -2011,6 +2090,11 @@ export default function App() {
               actionResults.push({ type: action.type, label: 'Cleared chat history', status: 'done' });
               break;
             }
+            case 'close_assistant': {
+              setCoachOpen(false);
+              actionResults.push({ type: action.type, label: 'Closed Stride', status: 'done' });
+              break;
+            }
           }
         } catch (err) {
           actionResults.push({
@@ -2047,7 +2131,7 @@ export default function App() {
             console.error('Could not clear coach history:', err);
           }
         }
-        pushToast('Coach conversation cleared.', 'info');
+        pushToast('Stride conversation cleared.', 'info');
         return;
       }
 
@@ -2098,7 +2182,7 @@ export default function App() {
     if (user) {
       try {
         await saveSqlCoachHistory([]);
-        pushToast('Coach conversation cleared.', 'info');
+        pushToast('Stride conversation cleared.', 'info');
       } catch (err) {
         console.error('Could not clear coach history:', err);
       }
@@ -2320,6 +2404,7 @@ export default function App() {
                 },
                 { id: 'analytics', label: 'Analytics' },
                 { id: 'data', label: 'Data' },
+                ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
               ] as const
             ).map((navItem) => {
               const active = activeView === navItem.id;
@@ -2346,9 +2431,8 @@ export default function App() {
               onClick={() => setCoachOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 md:py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">AI Chat</span>
-              <span className="inline sm:hidden">Chat</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Stride</span>
             </button>
           </div>
         </div>
@@ -2576,9 +2660,32 @@ export default function App() {
                       </p>
                       <p className="text-xs text-[#8B949E] max-w-xs mx-auto leading-relaxed">
                         {snapshot.tasks.length === 0
-                          ? 'Add your first task to start tracking daily streaks.'
+                          ? 'Your workspace starts clean. Add your first task or ask Stride to set up your daily routine — everything saves privately to your account.'
                           : 'Try adjusting your search or switching to All.'}
                       </p>
+                      {snapshot.tasks.length === 0 && (
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTask(null);
+                              setTaskModalOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add your first task</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCoachOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1A212B] hover:bg-[#262D38] border border-[#262D38] text-xs font-medium text-[#E6EDF3] transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
+                            <span>Set up with Stride</span>
+                          </button>
+                        </div>
+                      )}
                       {(searchQuery || categoryFilter !== 'all' || statusFilter !== 'all') && (
                         <button
                           type="button"
@@ -2838,6 +2945,8 @@ export default function App() {
             onRequestDeleteAll={() => setConfirmState({ kind: 'delete-all' })}
           />
         )}
+
+        {activeView === 'admin' && isAdmin && <AdminView />}
       </main>
 
       <footer className="relative z-10 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-6 border-t border-[#262D38] flex flex-wrap items-center justify-between gap-3 text-xs text-[#6E7681]">
@@ -2867,7 +2976,7 @@ export default function App() {
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#0B0E11]/95 backdrop-blur border-t border-[#262D38] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-5 h-14">
+        <div className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} h-14`}>
           {(
             [
               { id: 'today', label: 'Today', Icon: CheckSquare },
@@ -2875,6 +2984,7 @@ export default function App() {
               { id: 'compete', label: 'Compete', Icon: Trophy },
               { id: 'analytics', label: 'Stats', Icon: BarChart2 },
               { id: 'data', label: 'Data', Icon: Database },
+              ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin', Icon: ShieldCheck }] : []),
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = activeView === id;

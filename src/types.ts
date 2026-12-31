@@ -99,13 +99,17 @@ export type CoachActionType =
   | 'delete_task'
   | 'pause_task'
   | 'resume_task'
+  | 'pause_all_tasks'
+  | 'resume_all_tasks'
   | 'set_task_completion'
   | 'complete_all_today'
+  | 'uncheck_all_today'
   | 'add_category'
   | 'update_category'
   | 'delete_category'
   | 'navigate'
   | 'set_filters'
+  | 'clear_filters'
   | 'create_competition'
   | 'invite_to_competition'
   | 'join_competition'
@@ -119,7 +123,8 @@ export type CoachActionType =
   | 'restore_cloud'
   | 'reset_demo_data'
   | 'delete_all_data'
-  | 'clear_chat';
+  | 'clear_chat'
+  | 'close_assistant';
 
 export interface CoachAction {
   type: CoachActionType;
@@ -198,7 +203,7 @@ export interface ToastItem {
   onAction?: () => void;
 }
 
-export type ActiveView = 'today' | 'calendar' | 'compete' | 'analytics' | 'data';
+export type ActiveView = 'today' | 'calendar' | 'compete' | 'analytics' | 'data' | 'admin';
 
 export type ScheduleFilter = 'scheduled' | 'all' | 'archived';
 

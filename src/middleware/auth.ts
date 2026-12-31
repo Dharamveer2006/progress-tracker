@@ -6,6 +6,18 @@ export interface AuthRequest extends Request {
   user?: DecodedIdToken;
 }
 
+export const ADMIN_EMAIL = (
+  process.env.ADMIN_EMAIL || 'dharamveersharma8809@gmail.com'
+)
+  .trim()
+  .toLowerCase();
+
+export function isTokenAdmin(tokenUser?: DecodedIdToken): boolean {
+  if (!tokenUser) return false;
+  const email = (tokenUser.email || '').trim().toLowerCase();
+  return Boolean(tokenUser.email_verified && email && email === ADMIN_EMAIL);
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -32,4 +44,16 @@ export const requireAuth = async (
     res.status(401).json({ error: 'Unauthorized: Invalid token' });
     return;
   }
+};
+
+export const requireAdmin = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction,
+): void => {
+  if (!isTokenAdmin(req.user)) {
+    res.status(403).json({ error: 'Forbidden: Admin access required' });
+    return;
+  }
+  next();
 };

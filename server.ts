@@ -9,13 +9,15 @@ import {
   runCoachChat,
   runCoachQuickPrompt,
 } from './api/_lib/coachHandler.ts';
-import { requireAuth } from './src/middleware/auth.ts';
+import { isTokenAdmin, requireAdmin, requireAuth } from './src/middleware/auth.ts';
 import type { AuthRequest } from './src/middleware/auth.ts';
 import {
   createNamedBackup,
   deleteAllAccountData,
   deleteBackupById,
   getOrCreateUser,
+  getUserDetailForAdmin,
+  listAllUsersForAdmin,
   listBackupsForUser,
   loadFullUserData,
   replaceCoachMessages,
@@ -200,6 +202,42 @@ async function startServer() {
     } catch (error) {
       console.error('DELETE /api/data/all failed:', error);
       const message = error instanceof Error ? error.message : 'Unable to delete cloud data.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // Admin routes (strictly gated by verified Firebase ID token matching ADMIN_EMAIL)
+  app.get('/api/admin/me', requireAuth, (req: AuthRequest, res: Response) => {
+    res.json({ isAdmin: isTokenAdmin(req.user) });
+  });
+
+  app.get('/api/admin/users', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const overview = await listAllUsersForAdmin();
+      res.json(overview);
+    } catch (error) {
+      console.error('GET /api/admin/users failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to load user directory.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/admin/users/:userId', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
+    try {
+      const detail = await getUserDetailForAdmin(targetUserId);
+      if (!detail) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      res.json(detail);
+    } catch (error) {
+      console.error('GET /api/admin/users/:userId failed:', error);
+      const message = error instanceof Error ? error.message : 'Unable to load user details.';
       res.status(500).json({ error: message });
     }
   });

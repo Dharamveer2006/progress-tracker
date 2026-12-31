@@ -53,10 +53,10 @@ interface CoachDrawerProps {
 }
 
 const STARTER_PROMPTS: { text: string; search?: boolean }[] = [
-  { text: 'Explain how spaced repetition works in 5 bullets' },
-  { text: 'Add a daily 20-min walk task under Health' },
-  { text: 'Analyze my habits and suggest tweaks' },
-  { text: 'Search Google for the best science-backed habit stacking tips', search: true },
+  { text: 'Set up 3 daily habits, create a Focus tag, and mark Reading done' },
+  { text: 'Analyze my streaks, pause lagging habits, and open Analytics' },
+  { text: 'Explain how spaced repetition works in 5 sharp bullets' },
+  { text: 'Search Google for science-backed habit stacking tips', search: true },
 ];
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -355,7 +355,7 @@ export function CoachDrawer({
           : {}),
       });
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Unable to reach Gemini right now.';
+      const errMsg = err instanceof Error ? err.message : 'Unable to reach Stride right now.';
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: unknown }).code ?? '')
@@ -391,7 +391,7 @@ export function CoachDrawer({
       />
 
       <aside
-        aria-label="Gemini Assistant"
+        aria-label="Stride"
         className={`fixed top-0 right-0 z-50 h-[100dvh] w-full ${
           expanded ? 'sm:w-[440px] lg:w-[680px]' : 'sm:w-[420px]'
         } bg-[#13181F] border-l border-[#262D38] flex flex-col transition-all duration-200 ease-out pb-[env(safe-area-inset-bottom)] ${
@@ -401,17 +401,22 @@ export function CoachDrawer({
         <div className="flex items-center justify-between px-5 h-14 border-b border-[#262D38] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
-            <h2 className="font-display text-sm font-semibold text-[#E6EDF3] truncate">
-              Gemini Assistant
-            </h2>
+            <div className="flex items-baseline gap-2 min-w-0">
+              <h2 className="font-display text-sm font-semibold text-[#E6EDF3] truncate">
+                Stride
+              </h2>
+              <span className="text-[11px] text-[#6E7681] truncate hidden sm:inline">
+                Progress Tracker AI
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setExpanded((prev) => !prev)}
-              aria-label={expanded ? 'Narrow chat panel' : 'Expand chat panel'}
-              title={expanded ? 'Narrow chat panel' : 'Expand chat panel'}
+              aria-label={expanded ? 'Narrow Stride panel' : 'Expand Stride panel'}
+              title={expanded ? 'Narrow Stride panel' : 'Expand Stride panel'}
               className="hidden lg:inline-flex p-2 rounded-md text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors cursor-pointer"
             >
               {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -430,7 +435,7 @@ export function CoachDrawer({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close Gemini Assistant"
+              aria-label="Close Stride"
               className="p-2 rounded-md text-[#8B949E] hover:text-[#E6EDF3] hover:bg-[#1A212B] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -447,7 +452,7 @@ export function CoachDrawer({
           ) : messages.length === 0 ? (
             <div className="space-y-4 py-6">
               <p className="text-sm text-[#8B949E] leading-relaxed">
-                Ask anything like Gemini — coding, study notes, writing, images, or live Google Search — or tell me to add, edit, complete, pause, or delete tasks, manage tags, switch tabs, and run competitions.
+                Ask Stride anything — coding, study notes, writing, images, or web search — or run multiple Progress Tracker actions at once in a single prompt.
               </p>
 
               <div className="space-y-2">
@@ -587,7 +592,7 @@ export function CoachDrawer({
           {sending && (
             <div className="flex items-center gap-2 text-xs text-[#8B949E]">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#10B981]" />
-              <span>{webSearch ? 'Searching Google…' : 'Gemini is thinking…'}</span>
+              <span>{webSearch ? 'Searching web…' : 'Stride is thinking…'}</span>
             </div>
           )}
 
@@ -608,7 +613,7 @@ export function CoachDrawer({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#1A212B] hover:bg-[#262D38] border border-[#343D4B] text-[11px] font-medium text-[#E6EDF3] transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3 text-[#10B981]" />
-                  <span>Answer with Gemini instead</span>
+                  <span>Answer directly with Stride</span>
                 </button>
               )}
             </div>
@@ -699,10 +704,10 @@ export function CoachDrawer({
               onKeyDown={handleTextareaKeyDown}
               placeholder={
                 attachment
-                  ? 'Ask Gemini about this image…'
+                  ? 'Ask Stride about this image…'
                   : webSearch
-                    ? 'Search Google & ask Gemini…'
-                    : 'Ask Gemini anything or command the app…'
+                    ? 'Search Google & ask Stride…'
+                    : 'Ask Stride anything or run tasks in one prompt…'
               }
               disabled={sending}
               className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-[#0B0E11] border border-[#262D38] focus:border-[#10B981] focus:outline-none text-base sm:text-sm text-[#E6EDF3] placeholder:text-[#6E7681] disabled:opacity-60 resize-none leading-snug max-h-32 overflow-y-auto scrollbar-thin"
