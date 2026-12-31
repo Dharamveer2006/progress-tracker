@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged, reload, sendEmailVerification, signOut } from 'firebase/auth';
 import {
   Archive,
   ArchiveRestore,
@@ -14,11 +14,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  Loader2,
   LogOut,
+  MailCheck,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Tag,
@@ -28,11 +31,13 @@ import {
 import type {
   ActiveView,
   AppSnapshot,
+  BackupSummary,
   CategoryColorId,
   CategoryTag,
   CoachAction,
   CoachActionResult,
   CoachMessage,
+  CoachSource,
   CoachTaskTweak,
   Competition,
   CompetitionSharedTask,
@@ -74,14 +79,20 @@ import { createSeedSnapshot } from './lib/seed';
 import { localStorageRepository } from './lib/repository';
 import { auth } from './lib/firebase';
 import {
-  backupSnapshotToCloud,
   deleteAllUserCloudData,
   ensureUserProfile,
-  fetchCloudBackupMeta,
   loadCoachHistory,
   restoreSnapshotFromCloud,
-  saveCoachHistory,
 } from './lib/cloudSync';
+import {
+  createSqlBackup,
+  deleteAllSqlUserData,
+  deleteSqlBackup,
+  loadSqlUserState,
+  restoreSqlBackup,
+  saveSqlCoachHistory,
+  saveSqlSnapshot,
+} from './lib/sqlSync';
 import {
   buildStatsSnapshot,
   createCompetition,
@@ -130,6 +141,12 @@ function makeId(prefix: string): string {
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const [verificationBusy, setVerificationBusy] = useState<'check' | 'resend' | null>(null);
+  const [verificationFeedback, setVerificationFeedback] = useState<{
+    tone: 'info' | 'error';
+    text: string;
+  } | null>(null);
 
   const [todayKey, setTodayKey] = useState<string>(() => getTodayKey());
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayKey());
@@ -159,6 +176,8 @@ export default function App() {
   const [confirmState, setConfirmState] = useState<
     | { kind: 'reset-demo' }
     | { kind: 'restore-cloud' }
+    | { kind: 'rollback-backup'; backup: BackupSummary }
+    | { kind: 'delete-backup'; backup: BackupSummary }
     | { kind: 'delete-all' }
     | { kind: 'end-competition'; competition: Competition }
     | { kind: 'leave-competition'; competition: Competition }
@@ -166,9 +185,13 @@ export default function App() {
     | null
   >(null);
 
-  // Cloud & AI Coach
+  // Cloud SQL & AI Coach
   const [cloudBusy, setCloudBusy] = useState<'backup' | 'restore' | 'delete-all' | null>(null);
   const [lastCloudBackupAt, setLastCloudBackupAt] = useState<string | undefined>(undefined);
+  const [sqlBackups, setSqlBackups] = useState<BackupSummary[]>([]);
+  const [sqlBackupsLoading, setSqlBackupsLoading] = useState(false);
+  const [sqlHydrated, setSqlHydrated] = useState(false);
+  const lastSavedSqlSigRef = useRef<string>('');
   const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [coachHistoryLoading, setCoachHistoryLoading] = useState(false);
 
@@ -283,6 +306,8 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
+      setIsEmailVerified(Boolean(nextUser?.emailVerified));
+      setVerificationFeedback(null);
       setAuthReady(true);
 
       if (!nextUser) {
@@ -294,6 +319,9 @@ export default function App() {
         });
         setCoachMessages([]);
         setLastCloudBackupAt(undefined);
+        setSqlBackups([]);
+        setSqlHydrated(false);
+        lastSavedSqlSigRef.current = '';
         setJoinedCompetitions([]);
         setPendingInvites([]);
         setCompetitionListenerError(null);
@@ -312,29 +340,123 @@ export default function App() {
         setSnapshot(seed);
         setLastCloudBackupAt(undefined);
       }
-
-      setCoachHistoryLoading(true);
-      void (async () => {
-        try {
-          await ensureUserProfile(nextUser);
-          const [meta, history] = await Promise.all([
-            fetchCloudBackupMeta(nextUser),
-            loadCoachHistory(nextUser),
-          ]);
-          if (meta?.savedAt) {
-            setLastCloudBackupAt(meta.savedAt);
-          }
-          setCoachMessages(history);
-        } catch (err) {
-          console.error('Initial cloud sync check failed:', err);
-        } finally {
-          setCoachHistoryLoading(false);
-        }
-      })();
     });
 
     return unsubscribe;
   }, []);
+
+  // Cloud hydration from PostgreSQL (primary) + legacy Firestore fallback once verified
+  useEffect(() => {
+    if (!user || !isEmailVerified) return;
+    let cancelled = false;
+    setCoachHistoryLoading(true);
+    setSqlBackupsLoading(true);
+    setSqlHydrated(false);
+
+    void (async () => {
+      try {
+        // Keep Firestore user profile updated for real-time competitions
+        void ensureUserProfile(user).catch((err) =>
+          console.error('Firestore profile sync warning:', err),
+        );
+
+        const sqlState = await loadSqlUserState();
+        if (cancelled) return;
+
+        if (sqlState.snapshot) {
+          localStorageRepository.save(user.uid, sqlState.snapshot);
+          setSnapshot(sqlState.snapshot);
+          lastSavedSqlSigRef.current = JSON.stringify({
+            tasks: sqlState.snapshot.tasks,
+            completions: sqlState.snapshot.completions,
+            categories: sqlState.snapshot.categories ?? [],
+            seeded: sqlState.snapshot.seeded,
+          });
+          setSqlBackups(sqlState.backups);
+          setLastCloudBackupAt(sqlState.backups[0]?.createdAt ?? sqlState.lastSavedAt ?? undefined);
+        } else {
+          // One-time migration path: check legacy Firestore backup before falling back to local seed
+          const legacyBackup = await restoreSnapshotFromCloud(user).catch(() => null);
+          if (cancelled) return;
+          const initialSnap = legacyBackup?.snapshot ?? snapshotRef.current;
+          if (legacyBackup?.snapshot) {
+            localStorageRepository.save(user.uid, legacyBackup.snapshot);
+            setSnapshot(legacyBackup.snapshot);
+          }
+          const created = await createSqlBackup(initialSnap, {
+            label: legacyBackup?.snapshot ? 'Migrated cloud backup' : 'Initial account backup',
+            trigger: 'manual',
+          });
+          if (cancelled) return;
+          lastSavedSqlSigRef.current = JSON.stringify({
+            tasks: initialSnap.tasks,
+            completions: initialSnap.completions,
+            categories: initialSnap.categories ?? [],
+            seeded: initialSnap.seeded,
+          });
+          setSqlBackups(created.backups);
+          setLastCloudBackupAt(created.backup.createdAt);
+        }
+
+        if (sqlState.coachMessages.length > 0) {
+          setCoachMessages(sqlState.coachMessages);
+        } else {
+          const legacyChat = await loadCoachHistory(user).catch(() => []);
+          if (!cancelled && legacyChat.length > 0) {
+            setCoachMessages(legacyChat);
+            void saveSqlCoachHistory(legacyChat).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.error('Initial cloud sync check failed:', err);
+        if (!cancelled) {
+          pushToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not sync with cloud storage. Local changes are still saved.',
+            'error',
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setCoachHistoryLoading(false);
+          setSqlBackupsLoading(false);
+          setSqlHydrated(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isEmailVerified, pushToast]);
+
+  // Auto-save live state to PostgreSQL (debounced 1.2s) with rolling auto-backup checkpoints
+  useEffect(() => {
+    if (!user || !isEmailVerified || !sqlHydrated) return;
+    const sig = JSON.stringify({
+      tasks: snapshot.tasks,
+      completions: snapshot.completions,
+      categories: snapshot.categories ?? [],
+      seeded: snapshot.seeded,
+    });
+    if (sig === lastSavedSqlSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastSavedSqlSigRef.current = sig;
+      void saveSqlSnapshot(snapshot, true)
+        .then((res) => {
+          if (res.autoBackupCreated && res.backups) {
+            setSqlBackups(res.backups);
+            setLastCloudBackupAt(res.backups[0]?.createdAt ?? res.savedAt);
+          }
+        })
+        .catch((err) => {
+          console.error('Auto-sync to PostgreSQL failed:', err);
+          lastSavedSqlSigRef.current = '';
+        });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [user, isEmailVerified, sqlHydrated, snapshot]);
 
   const commitSnapshot = useCallback(
     (updater: (prev: AppSnapshot) => AppSnapshot) => {
@@ -452,9 +574,9 @@ export default function App() {
     [commitSnapshot, pushToast],
   );
 
-  // Subscribe to user's competitions & Gmail invites once authenticated
+  // Subscribe to user's competitions & invites once authenticated and verified
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isEmailVerified) return;
     setCompetitionListenerError(null);
     const unsub = subscribeMyCompetitions(
       user,
@@ -469,7 +591,7 @@ export default function App() {
       },
     );
     return unsub;
-  }, [user]);
+  }, [user, isEmailVerified]);
 
   // If user opened a shareable ?compete=<code> link, switch straight to Compete after sign-in
   useEffect(() => {
@@ -507,7 +629,7 @@ export default function App() {
 
   // Debounced auto-sync to live leaderboards when tasks/completions change (skips no-op writes)
   useEffect(() => {
-    if (!user) return;
+    if (!user || !isEmailVerified) return;
     const activeIds = joinedCompetitions
       .filter((c) => c.status === 'active')
       .map((c) => c.id)
@@ -522,7 +644,7 @@ export default function App() {
       void syncMyStatsToCompetitions(user, activeIds, myCompetitionStats);
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [user, joinedCompetitions, myCompetitionStats]);
+  }, [user, isEmailVerified, joinedCompetitions, myCompetitionStats]);
 
   const progressPct =
     selectedDaySummary.total > 0
@@ -943,63 +1065,95 @@ export default function App() {
     [commitSnapshot, pushToast],
   );
 
-  // Cloud Backup / Restore
-  const handleCloudBackup = useCallback(async () => {
-    if (!user) return;
-    setCloudBusy('backup');
-    try {
-      const { savedAt } = await backupSnapshotToCloud(user, snapshot);
-      setLastCloudBackupAt(savedAt);
-      commitSnapshot((prev) => ({ ...prev, lastCloudBackupAt: savedAt }));
-      pushToast('Snapshot backed up to Cloud Firestore.', 'success');
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Cloud backup failed.';
-      let readable = raw;
+  // Cloud Backup / Rollback / History (PostgreSQL linked to verified Gmail ID)
+  const handleCloudBackup = useCallback(
+    async (label?: string) => {
+      if (!user) return;
+      setCloudBusy('backup');
       try {
-        const parsed = JSON.parse(raw) as { error?: string };
-        if (parsed.error) readable = parsed.error;
-      } catch {
-        // plain string
+        const { backup, backups } = await createSqlBackup(snapshot, {
+          label,
+          trigger: 'manual',
+        });
+        setSqlBackups(backups);
+        setLastCloudBackupAt(backup.createdAt);
+        lastSavedSqlSigRef.current = JSON.stringify({
+          tasks: snapshot.tasks,
+          completions: snapshot.completions,
+          categories: snapshot.categories ?? [],
+          seeded: snapshot.seeded,
+        });
+        commitSnapshot((prev) => ({ ...prev, lastCloudBackupAt: backup.createdAt }));
+        pushToast(`Saved backup "${backup.label}" to your account.`, 'success');
+      } catch (err) {
+        pushToast(
+          `Backup failed: ${err instanceof Error ? err.message : 'Unable to save backup.'}`,
+          'error',
+        );
+      } finally {
+        setCloudBusy(null);
       }
-      pushToast(`Backup failed: ${readable}`, 'error');
-    } finally {
-      setCloudBusy(null);
-    }
-  }, [user, snapshot, commitSnapshot, pushToast]);
+    },
+    [user, snapshot, commitSnapshot, pushToast],
+  );
 
-  const handlePerformCloudRestore = useCallback(async () => {
-    if (!user) return;
-    setConfirmState(null);
-    setCloudBusy('restore');
-    try {
-      const result = await restoreSnapshotFromCloud(user);
-      if (!result) {
+  const handlePerformRollback = useCallback(
+    async (targetBackup?: BackupSummary) => {
+      if (!user) return;
+      const chosen = targetBackup ?? sqlBackups[0];
+      if (!chosen) {
         pushToast('No cloud backup found for this account yet.', 'info');
         return;
       }
-      const prevSnapshot = snapshot;
-      commitSnapshot(() => result.snapshot);
-      setLastCloudBackupAt(result.savedAt);
-      pushToast('Restored latest snapshot from Cloud Firestore.', 'success', {
-        label: 'Undo',
-        onAction: () => {
-          commitSnapshot(() => prevSnapshot);
-        },
-      });
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Cloud restore failed.';
-      let readable = raw;
+      setConfirmState(null);
+      setCloudBusy('restore');
       try {
-        const parsed = JSON.parse(raw) as { error?: string };
-        if (parsed.error) readable = parsed.error;
-      } catch {
-        // plain string
+        const result = await restoreSqlBackup(chosen.id);
+        lastSavedSqlSigRef.current = JSON.stringify({
+          tasks: result.snapshot.tasks,
+          completions: result.snapshot.completions,
+          categories: result.snapshot.categories ?? [],
+          seeded: result.snapshot.seeded,
+        });
+        commitSnapshot(() => result.snapshot);
+        setSqlBackups(result.backups);
+        setLastCloudBackupAt(result.backups[0]?.createdAt ?? result.restoredFrom.createdAt);
+        pushToast(
+          result.safetyBackupCreated
+            ? `Rolled back to "${result.restoredFrom.label}". A safety copy of your previous state was saved.`
+            : `Rolled back to "${result.restoredFrom.label}".`,
+          'success',
+        );
+      } catch (err) {
+        pushToast(
+          `Rollback failed: ${err instanceof Error ? err.message : 'Unable to restore backup.'}`,
+          'error',
+        );
+      } finally {
+        setCloudBusy(null);
       }
-      pushToast(`Restore failed: ${readable}`, 'error');
-    } finally {
-      setCloudBusy(null);
-    }
-  }, [user, snapshot, commitSnapshot, pushToast]);
+    },
+    [user, sqlBackups, commitSnapshot, pushToast],
+  );
+
+  const handlePerformDeleteBackup = useCallback(
+    async (backup: BackupSummary) => {
+      if (!user) return;
+      setConfirmState(null);
+      try {
+        const res = await deleteSqlBackup(backup.id);
+        setSqlBackups(res.backups);
+        setLastCloudBackupAt(res.backups[0]?.createdAt);
+        pushToast(`Deleted backup "${backup.label}".`, 'info');
+      } catch (err) {
+        pushToast(
+          `Delete failed: ${err instanceof Error ? err.message : 'Unable to delete backup.'}`,
+          'error',
+        );
+      }
+    },
+    [user, pushToast],
+  );
 
   // JSON Export / Import
   const handleExportJson = useCallback(() => {
@@ -1024,12 +1178,17 @@ export default function App() {
         return { ok: false, error: validated.error };
       }
       const prevSnapshot = snapshot;
+      if (user && isEmailVerified && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
+        void createSqlBackup(prevSnapshot, { label: 'Before JSON import', trigger: 'pre-import' })
+          .then((res) => setSqlBackups(res.backups))
+          .catch(() => {});
+      }
       commitSnapshot(() => ({
         ...validated.snapshot,
         lastCloudBackupAt: prevSnapshot.lastCloudBackupAt,
       }));
       pushToast(
-        `Imported ${validated.snapshot.tasks.length} tasks and ${Object.keys(validated.snapshot.completions).length} days.`,
+        `Imported ${validated.snapshot.tasks.length} tasks and ${Object.keys(validated.snapshot.completions).length} days. Previous state saved to backup history.`,
         'success',
         {
           label: 'Undo',
@@ -1040,25 +1199,30 @@ export default function App() {
       );
       return { ok: true };
     },
-    [snapshot, commitSnapshot, pushToast],
+    [snapshot, user, isEmailVerified, commitSnapshot, pushToast],
   );
 
   const handleResetDemo = useCallback(() => {
     setConfirmState(null);
     const prevSnapshot = snapshot;
+    if (user && isEmailVerified && (prevSnapshot.tasks.length > 0 || Object.keys(prevSnapshot.completions).length > 0)) {
+      void createSqlBackup(prevSnapshot, { label: 'Before demo reset', trigger: 'pre-reset' })
+        .then((res) => setSqlBackups(res.backups))
+        .catch(() => {});
+    }
     const seed = createSeedSnapshot();
     commitSnapshot(() => ({
       ...seed,
       lastCloudBackupAt: prevSnapshot.lastCloudBackupAt,
     }));
     setSelectedDate(todayKey);
-    pushToast('Demo data restored with 6 sample tasks and 16 weeks of logs.', 'success', {
+    pushToast('Demo data restored. Previous state saved to backup history.', 'success', {
       label: 'Undo',
       onAction: () => {
         commitSnapshot(() => prevSnapshot);
       },
     });
-  }, [snapshot, commitSnapshot, todayKey, pushToast]);
+  }, [snapshot, user, isEmailVerified, commitSnapshot, todayKey, pushToast]);
 
   const handlePerformDeleteAll = useCallback(async () => {
     if (!user) return;
@@ -1077,6 +1241,12 @@ export default function App() {
       localStorageRepository.clear(user.uid);
       localStorageRepository.save(user.uid, emptySnapshot);
       setSnapshot(emptySnapshot);
+      lastSavedSqlSigRef.current = JSON.stringify({
+        tasks: [],
+        completions: {},
+        categories: emptySnapshot.categories ?? [],
+        seeded: true,
+      });
       setSelectedDate(todayKey);
       setScheduleFilter('scheduled');
       setCategoryFilter('all');
@@ -1085,28 +1255,27 @@ export default function App() {
       setOpenMenuTaskId(null);
       setDatePickerOpen(false);
       setLastCloudBackupAt(undefined);
+      setSqlBackups([]);
       setCoachMessages([]);
 
-      await deleteAllUserCloudData(user);
+      await Promise.all([
+        deleteAllSqlUserData(),
+        deleteAllUserCloudData(user).catch(() => {}),
+      ]);
       pushToast('All local and cloud data deleted.', 'success');
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Cloud cleanup failed.';
-      let readable = raw;
-      try {
-        const parsed = JSON.parse(raw) as { error?: string };
-        if (parsed.error) readable = parsed.error;
-      } catch {
-        // plain string
-      }
-      pushToast(`Local data cleared, but cloud deletion failed: ${readable}`, 'error');
+      pushToast(
+        `Local data cleared, but cloud deletion failed: ${err instanceof Error ? err.message : 'Unable to delete cloud data.'}`,
+        'error',
+      );
     } finally {
       setCloudBusy(null);
     }
   }, [user, todayKey, pushToast]);
 
-  // AI Assistant with full website permissions
+  // AI Assistant with Google Search grounding + full website permissions
   const handleSendCoachMessage = useCallback(
-    async (text: string) => {
+    async (text: string, options?: { webSearch?: boolean }) => {
       const userMessage: CoachMessage = {
         id: makeId('msg'),
         role: 'user',
@@ -1168,7 +1337,13 @@ export default function App() {
         recentDays: analytics.recentDays,
       };
 
-      let data: { reply?: string; actions?: CoachAction[]; error?: string } = {};
+      let data: {
+        reply?: string;
+        actions?: CoachAction[];
+        sources?: CoachSource[];
+        usedWebSearch?: boolean;
+        error?: string;
+      } = {};
       try {
         const res = await fetch('/api/coach/chat', {
           method: 'POST',
@@ -1176,23 +1351,26 @@ export default function App() {
           body: JSON.stringify({
             messages: optimisticThread.map((m) => ({ role: m.role, text: m.text })),
             context,
+            ...(options?.webSearch !== undefined ? { webSearch: options.webSearch } : {}),
           }),
         });
         data = (await res.json().catch(() => ({}))) as {
           reply?: string;
           actions?: CoachAction[];
+          sources?: CoachSource[];
+          usedWebSearch?: boolean;
           error?: string;
         };
         if (!res.ok || !data.reply) {
           const fallbackMsg =
             res.status === 404
               ? 'AI endpoint (/api/coach/chat) was not found. Redeploy on Vercel with the api/ folder and GEMINI_API_KEY set.'
-              : `Unable to get response from AI Assistant (HTTP ${res.status}).`;
+              : `Unable to get response from Gemini Assistant (HTTP ${res.status}).`;
           throw new Error(data.error || fallbackMsg);
         }
       } catch (err) {
         setCoachMessages(coachMessages);
-        throw err instanceof Error ? err : new Error('Unable to reach AI Assistant right now.');
+        throw err instanceof Error ? err : new Error('Unable to reach Gemini Assistant right now.');
       }
 
       const actionsToRun = Array.isArray(data.actions) ? data.actions : [];
@@ -1793,11 +1971,15 @@ export default function App() {
               if (!user) break;
               setCloudBusy('backup');
               try {
-                const { savedAt } = await backupSnapshotToCloud(user, workingSnapshot);
-                setLastCloudBackupAt(savedAt);
-                workingSnapshot = { ...workingSnapshot, lastCloudBackupAt: savedAt };
+                const { backup, backups } = await createSqlBackup(workingSnapshot, {
+                  label: 'Assistant backup',
+                  trigger: 'manual',
+                });
+                setSqlBackups(backups);
+                setLastCloudBackupAt(backup.createdAt);
+                workingSnapshot = { ...workingSnapshot, lastCloudBackupAt: backup.createdAt };
                 snapshotDirty = true;
-                actionResults.push({ type: action.type, label: 'Backed up to Cloud Firestore', status: 'done' });
+                actionResults.push({ type: action.type, label: 'Saved cloud backup checkpoint', status: 'done' });
               } finally {
                 setCloudBusy(null);
               }
@@ -1854,7 +2036,7 @@ export default function App() {
         setCoachMessages([]);
         if (user) {
           try {
-            await saveCoachHistory(user, []);
+            await saveSqlCoachHistory([]);
           } catch (err) {
             console.error('Could not clear coach history:', err);
           }
@@ -1869,13 +2051,15 @@ export default function App() {
         text: data.reply,
         timestamp: new Date().toISOString(),
         ...(actionResults.length > 0 ? { actions: actionResults } : {}),
+        ...(Array.isArray(data.sources) && data.sources.length > 0 ? { sources: data.sources } : {}),
+        ...(data.usedWebSearch ? { usedWebSearch: true } : {}),
       };
       const finalThread = [...optimisticThread, assistantMessage].slice(-MAX_COACH_MESSAGES);
       setCoachMessages(finalThread);
 
       if (user) {
         try {
-          await saveCoachHistory(user, finalThread);
+          await saveSqlCoachHistory(finalThread);
         } catch (err) {
           console.error('Could not persist coach chat history:', err);
         }
@@ -1907,7 +2091,7 @@ export default function App() {
     setCoachMessages([]);
     if (user) {
       try {
-        await saveCoachHistory(user, []);
+        await saveSqlCoachHistory([]);
         pushToast('Coach conversation cleared.', 'info');
       } catch (err) {
         console.error('Could not clear coach history:', err);
@@ -1942,8 +2126,151 @@ export default function App() {
     );
   }
 
+  const handleCheckVerification = async () => {
+    if (!user) return;
+    setVerificationBusy('check');
+    setVerificationFeedback(null);
+    try {
+      await reload(user);
+      await user.getIdToken(true);
+      const fresh = auth.currentUser;
+      if (fresh?.emailVerified) {
+        setIsEmailVerified(true);
+        pushToast('Email verified! Welcome to Progress Tracker.', 'success');
+      } else {
+        setVerificationFeedback({
+          tone: 'error',
+          text: 'Your email is not verified yet. Open the link in your inbox (or spam folder), then click Continue again.',
+        });
+      }
+    } catch {
+      setVerificationFeedback({
+        tone: 'error',
+        text: 'Could not refresh verification status. Check your connection and try again.',
+      });
+    } finally {
+      setVerificationBusy(null);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!user) return;
+    setVerificationBusy('resend');
+    setVerificationFeedback(null);
+    try {
+      await sendEmailVerification(user);
+      setVerificationFeedback({
+        tone: 'info',
+        text: `Verification email sent to ${user.email || 'your inbox'}.`,
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      setVerificationFeedback({
+        tone: 'error',
+        text:
+          code === 'auth/too-many-requests'
+            ? 'Please wait a minute before requesting another verification email.'
+            : 'Unable to send verification email right now. Please try again shortly.',
+      });
+    } finally {
+      setVerificationBusy(null);
+    }
+  };
+
   if (!user) {
     return <AuthGate pendingInviteCode={incomingLinkCode} />;
+  }
+
+  if (!isEmailVerified) {
+    return (
+      <div className="relative min-h-[100dvh] bg-[#0B0E11] text-[#E6EDF3] flex items-center justify-center px-4 sm:px-6 py-6 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-hidden">
+        <div className="pointer-events-none fixed inset-0 z-0" aria-hidden="true">
+          <img
+            src={backdropImg}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover opacity-90"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0B0E11]/35 via-[#0B0E11]/55 to-[#0B0E11]/85" />
+        </div>
+
+        <main className="relative z-10 w-full max-w-md bg-[#13181F]/95 border border-[#262D38] rounded-xl p-6 sm:p-8 space-y-5 text-center shadow-2xl">
+          <div className="flex flex-col items-center space-y-3">
+            <AppLogo size={48} />
+            <div className="w-11 h-11 rounded-full bg-[#10B981]/15 border border-[#10B981]/30 flex items-center justify-center text-[#10B981]">
+              <MailCheck className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="font-display text-xl font-semibold tracking-tight text-[#E6EDF3]">
+                Verify your email
+              </h1>
+              <p className="text-sm text-[#8B949E] leading-relaxed">
+                We sent a verification link to{' '}
+                <span className="text-[#E6EDF3] font-medium break-all">
+                  {user.email || 'your email address'}
+                </span>
+                . Confirm it to unlock cloud backups and live competitions.
+              </p>
+            </div>
+          </div>
+
+          {verificationFeedback && (
+            <div
+              role={verificationFeedback.tone === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg px-3 py-2.5 text-xs leading-relaxed text-left ${
+                verificationFeedback.tone === 'error'
+                  ? 'bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#FCA5A5]'
+                  : 'bg-[#10B981]/10 border border-[#10B981]/30 text-[#6EE7B7]'
+              }`}
+            >
+              {verificationFeedback.text}
+            </div>
+          )}
+
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => void handleCheckVerification()}
+              disabled={verificationBusy !== null}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+            >
+              {verificationBusy === 'check' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Check className="w-4 h-4" />
+              )}
+              <span>I&apos;ve verified — Continue</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleResendVerification()}
+              disabled={verificationBusy !== null}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0B0E11] hover:bg-[#1A212B] border border-[#262D38] text-[#E6EDF3] text-sm font-medium transition-colors disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+            >
+              {verificationBusy === 'resend' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4" />
+              )}
+              <span>Resend verification email</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-[#8B949E] hover:text-[#E6EDF3] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign out and use a different account</span>
+            </button>
+          </div>
+        </main>
+      </div>
+    );
   }
 
   const isViewingToday = selectedDate === todayKey;
@@ -2493,11 +2820,12 @@ export default function App() {
             userEmail={user.email}
             lastCloudBackupAt={lastCloudBackupAt}
             cloudBusy={cloudBusy}
+            backups={sqlBackups}
+            backupsLoading={sqlBackupsLoading}
             onCloudBackup={handleCloudBackup}
-            onCloudRestore={() => {
-              setConfirmState({ kind: 'restore-cloud' });
-              return Promise.resolve();
-            }}
+            onCloudRestoreLatest={() => setConfirmState({ kind: 'restore-cloud' })}
+            onRequestRollback={(backup) => setConfirmState({ kind: 'rollback-backup', backup })}
+            onRequestDeleteBackup={(backup) => setConfirmState({ kind: 'delete-backup', backup })}
             onExportJson={handleExportJson}
             onImportJson={handleImportJson}
             onRequestResetDemo={() => setConfirmState({ kind: 'reset-demo' })}
@@ -2612,7 +2940,7 @@ export default function App() {
       <ConfirmDialog
         open={confirmState?.kind === 'reset-demo'}
         title="Reset demo data?"
-        description="This replaces your current local tasks and completion logs with the 6 sample tasks and 16 weeks of demonstration history. You can undo right after via the toast notification."
+        description="A safety backup of your current state is saved first, then your workspace is replaced with the 6 sample tasks and 16 weeks of demonstration history."
         confirmLabel="Reset data"
         destructive
         onConfirm={handleResetDemo}
@@ -2621,17 +2949,52 @@ export default function App() {
 
       <ConfirmDialog
         open={confirmState?.kind === 'restore-cloud'}
-        title="Restore from Cloud Firestore?"
-        description="This replaces your current local tasks and completion history with your most recently backed up cloud snapshot."
-        confirmLabel="Restore backup"
-        onConfirm={() => void handlePerformCloudRestore()}
+        title="Restore latest backup?"
+        description="A safety copy of your current state is saved first, then your tasks and history are rolled back to your newest cloud backup."
+        confirmLabel="Restore latest"
+        onConfirm={() => void handlePerformRollback()}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmState?.kind === 'rollback-backup'}
+        title={
+          confirmState?.kind === 'rollback-backup'
+            ? `Roll back to "${confirmState.backup.label}"?`
+            : 'Roll back backup?'
+        }
+        description="Your current progress will be saved as a safety copy first so you can undo this rollback at any time."
+        confirmLabel="Rollback now"
+        onConfirm={() => {
+          if (confirmState?.kind === 'rollback-backup') {
+            void handlePerformRollback(confirmState.backup);
+          }
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmState?.kind === 'delete-backup'}
+        title={
+          confirmState?.kind === 'delete-backup'
+            ? `Delete "${confirmState.backup.label}"?`
+            : 'Delete backup?'
+        }
+        description="This removes only this saved backup checkpoint from your history. Your live tasks and other backups are unaffected."
+        confirmLabel="Delete backup"
+        destructive
+        onConfirm={() => {
+          if (confirmState?.kind === 'delete-backup') {
+            void handlePerformDeleteBackup(confirmState.backup);
+          }
+        }}
         onCancel={() => setConfirmState(null)}
       />
 
       <ConfirmDialog
         open={confirmState?.kind === 'delete-all'}
         title="Delete all data?"
-        description="This permanently deletes all of your tasks, completion history, custom tags, AI chat history, and your Cloud Firestore backup. This action cannot be undone."
+        description="This permanently deletes all of your tasks, completion history, custom tags, AI chat history, and every saved cloud backup version. This action cannot be undone."
         confirmLabel="Delete all data"
         destructive
         onConfirm={() => void handlePerformDeleteAll()}

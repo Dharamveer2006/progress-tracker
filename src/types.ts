@@ -47,6 +47,18 @@ export interface AppSnapshot {
   lastCloudBackupAt?: string;
 }
 
+export type BackupTrigger = 'manual' | 'auto' | 'pre-rollback' | 'pre-reset' | 'pre-import';
+
+export interface BackupSummary {
+  id: number;
+  label: string;
+  trigger: BackupTrigger;
+  taskCount: number;
+  completionDayCount: number;
+  ownerEmail: string;
+  createdAt: string;
+}
+
 export interface TaskStreakStats {
   taskId: string;
   currentStreak: number;
@@ -147,12 +159,19 @@ export interface CoachActionResult {
   detail?: string;
 }
 
+export interface CoachSource {
+  title: string;
+  url: string;
+}
+
 export interface CoachMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
   actions?: CoachActionResult[];
+  sources?: CoachSource[];
+  usedWebSearch?: boolean;
 }
 
 export interface CoachTaskTweak {

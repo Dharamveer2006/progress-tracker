@@ -475,11 +475,73 @@ function normalizeAction(raw: Record<string, unknown>): Record<string, unknown> 
   return out;
 }
 
+interface GroundedSource {
+  title: string;
+  url: string;
+}
+
+function shouldAutoUseWebSearch(text: string): boolean {
+  const lower = text.toLowerCase();
+  const explicitSearch =
+    /\b(search google|google search|search the web|search online|look up online|find online|browse the web|check online|google\s+(?:for|about|who|what|when|where|how|why))\b/.test(
+      lower,
+    );
+  if (explicitSearch) return true;
+
+  const isAppCommand =
+    /\b(add|create|make|delete|remove|edit|update|rename|pause|archive|resume|complete|mark|toggle|check off|uncheck|switch to|open|go to|navigate|filter|compete|competition|leaderboard|invite|join|leave|backup|restore|export|import|reset demo|delete all|clear chat|tag|category|streak|habit|task)\b/.test(
+      lower,
+    );
+  if (isAppCommand) return false;
+
+  return /\b(latest|today'?s?\s+news|current|weather|price of|stock|score|who won|release date|version of|2025|2026|2027|trending|breaking|live)\b/.test(
+    lower,
+  );
+}
+
+function extractUrlCitations(interaction: {
+  steps?: Array<{
+    type?: string;
+    content?: Array<{
+      type?: string;
+      annotations?: Array<{ type?: string; url?: string; title?: string }>;
+    }>;
+  }>;
+}): GroundedSource[] {
+  const byUrl = new Map<string, GroundedSource>();
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== 'model_output') continue;
+    for (const block of step.content ?? []) {
+      if (block.type !== 'text') continue;
+      for (const ann of block.annotations ?? []) {
+        if (ann.type === 'url_citation' && ann.url && /^https?:\/\//i.test(ann.url)) {
+          if (!byUrl.has(ann.url)) {
+            let label = (ann.title || '').trim();
+            if (!label) {
+              try {
+                label = new URL(ann.url).hostname.replace(/^www\./, '');
+              } catch {
+                label = ann.url;
+              }
+            }
+            byUrl.set(ann.url, {
+              title: label.slice(0, 120),
+              url: ann.url.slice(0, 500),
+            });
+          }
+        }
+      }
+    }
+  }
+  return Array.from(byUrl.values()).slice(0, 8);
+}
+
 export async function runCoachChat(body: unknown): Promise<ApiResult> {
   try {
     const payload = (body && typeof body === 'object' ? body : {}) as {
       messages?: ChatMessageInput[];
       context?: CoachContextPayload;
+      webSearch?: boolean;
     };
 
     const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
@@ -508,6 +570,57 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
       .join('\n\n');
 
     const latestUserMessage = sanitizedMessages[sanitizedMessages.length - 1];
+    const useWebSearch =
+      payload.webSearch === true ||
+      (payload.webSearch !== false && shouldAutoUseWebSearch(latestUserMessage.text));
+
+    const ai = getGeminiClient();
+
+    if (useWebSearch) {
+      const searchInputParts = [
+        `Today's Date: ${isValidContext(payload.context) ? payload.context.today : new Date().toISOString().slice(0, 10)}`,
+        'Optional Progress Tracker context (use only if relevant to the user question):',
+        contextText,
+      ];
+      if (transcript) {
+        searchInputParts.push('', 'Recent Conversation:', transcript);
+      }
+      searchInputParts.push('', 'User Message:', latestUserMessage.text);
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: [
+          'You are Gemini inside Progress Tracker — a helpful, accurate, conversational AI assistant with live Google Search access.',
+          'Answer general knowledge, research, coding, study, health, current events, and productivity questions clearly and directly like Gemini.',
+          'Use Google Search whenever facts could be recent, time-sensitive, or benefit from verification.',
+          'Format answers cleanly with short paragraphs or concise bullets when helpful. Keep responses practical and crisp.',
+          'If the user asks to modify tasks, tags, competitions, or app settings while Web Search mode is active, remind them to toggle Web Search off so you can run website actions directly.',
+        ].join('\n'),
+        input: searchInputParts.join('\n'),
+        tools: [{ type: 'google_search' }],
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        return {
+          status: 502,
+          json: { error: 'Gemini returned an empty web search response. Please try again.' },
+        };
+      }
+
+      const sources = extractUrlCitations(interaction as Parameters<typeof extractUrlCitations>[0]);
+      return {
+        status: 200,
+        json: {
+          reply: rawText,
+          actions: [],
+          sources,
+          usedWebSearch: true,
+        },
+      };
+    }
 
     const inputParts = ['Live Progress Tracker Snapshot:', contextText];
     if (transcript) {
@@ -515,19 +628,18 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
     }
     inputParts.push('', 'Latest User Request:', latestUserMessage.text);
 
-    const ai = getGeminiClient();
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
       system_instruction: [
-        'You are the Progress Tracker Assistant — a fast, practical, full-permission copilot inside a daily task, calendar, streak, and friend-competition web app.',
-        'You HAVE full permission to execute website actions via the `actions` JSON array whenever the user asks you to do something (adding/editing/deleting/pausing/resuming/completing tasks, managing category tags, switching tabs or dates, filtering tasks, creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, or clearing chat).',
+        'You are Gemini inside Progress Tracker — a smart, conversational, full-permission AI assistant inside a daily task, calendar, streak, and friend-competition web app.',
+        'You can both answer ANY general question clearly like Gemini AND execute website actions via the `actions` JSON array whenever the user asks you to do something inside the app (adding/editing/deleting/pausing/resuming/completing tasks, managing category tags, switching tabs or dates, filtering tasks, creating/joining/inviting/toggling/ending/leaving/deleting competitions, syncing leaderboards, exporting JSON, backing up or restoring cloud data, resetting demo data, deleting all data, or clearing chat).',
         'Rules:',
-        '1. For advice or questions only, return `actions: []`.',
+        '1. For questions, explanations, brainstorming, or advice only, return `actions: []` and give a genuinely helpful, clear answer.',
         '2. Always match existing tasks, categories, and competitions using their EXACT IDs from the snapshot (and include `taskTitle`/`categoryName`/`competitionTitle` as fallback).',
         '3. When adding a task, default `frequency` to "daily" and `category` to the closest existing tag unless the user specifies a new one.',
         '4. You may combine multiple actions in one turn (e.g., add 3 tasks, mark one done, navigate to Calendar).',
         '5. For irreversible actions (`delete_all_data`, `reset_demo_data`, `restore_cloud`, `end_competition`, `leave_competition`, `delete_competition`), still emit the action — the UI automatically opens a confirmation prompt before running it. Mention that briefly in `reply`.',
-        '6. Keep `reply` crisp, friendly, and grounded strictly in the snapshot (never invent metrics). No markdown clutter; short sentences or compact bullets.',
+        '6. Keep `reply` crisp, friendly, and grounded strictly in the snapshot when referencing app stats (never invent metrics).',
       ].join('\n'),
       input: inputParts.join('\n'),
       generation_config: { thinking_level: 'minimal' },
@@ -548,7 +660,10 @@ export async function runCoachChat(body: unknown): Promise<ApiResult> {
     }
 
     const { reply, actions } = extractJsonObject(rawText);
-    return { status: 200, json: { reply, actions: actions.map(normalizeAction) } };
+    return {
+      status: 200,
+      json: { reply, actions: actions.map(normalizeAction), sources: [], usedWebSearch: false },
+    };
   } catch (err) {
     const { status, message } = formatErrorResponse(err);
     return { status, json: { error: message } };

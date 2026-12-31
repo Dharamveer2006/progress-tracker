@@ -214,6 +214,24 @@ export async function loadCoachHistory(user: User): Promise<CoachMessage[]> {
                 })),
             }
           : {}),
+        ...(Array.isArray(m.sources)
+          ? {
+              sources: m.sources
+                .filter(
+                  (s): s is NonNullable<CoachMessage['sources']>[number] =>
+                    Boolean(s) &&
+                    typeof s === 'object' &&
+                    typeof s.url === 'string' &&
+                    /^https?:\/\//i.test(s.url),
+                )
+                .slice(0, 8)
+                .map((s) => ({
+                  title: (typeof s.title === 'string' && s.title.trim() ? s.title : s.url).slice(0, 120),
+                  url: s.url.slice(0, 500),
+                })),
+            }
+          : {}),
+        ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
       }));
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -241,6 +259,18 @@ export async function saveCoachHistory(user: User, messages: CoachMessage[]): Pr
           })),
         }
       : {}),
+    ...(Array.isArray(m.sources) && m.sources.length > 0
+      ? {
+          sources: m.sources
+            .filter((s) => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url))
+            .slice(0, 8)
+            .map((s) => ({
+              title: (s.title || s.url).slice(0, 120),
+              url: s.url.slice(0, 500),
+            })),
+        }
+      : {}),
+    ...(m.usedWebSearch ? { usedWebSearch: true } : {}),
   }));
 
   try {
